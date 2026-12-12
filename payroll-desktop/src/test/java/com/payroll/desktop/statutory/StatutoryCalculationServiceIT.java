@@ -243,6 +243,34 @@ class StatutoryCalculationServiceIT {
         }
     }
 
+    // ── Saturday saved as WEEKDAY by the OT Switch screen (OT-02 decision 1) ──
+
+    @Test
+    void saturdaySavedAsWeekday_stillEarnsFullDayCredit(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = new Repos(db);
+            Employee emp = repos.saveEmployee("EMP-SAT", "Saturday Worker");
+            repos.workingDays.upsert("2026-04", 23, "admin");
+
+            LocalDate saturday = LocalDate.of(2026, 4, 4);
+            repos.saveAttendance(emp, saturday, LocalTime.of(7, 30), LocalTime.of(13, 20));
+
+            // What OtSwitchService.saveAll persists for a Saturday that is not a holiday.
+            DayLevelOTConfig config = new DayLevelOTConfig();
+            config.setConfigDate(saturday);
+            config.setDayType(DayType.WEEKDAY);
+            config.setAllStaffOt(false);
+            config.setSetBy(0L);
+            config.setSetAt(Instant.now());
+            repos.dayLevelOT.save(config);
+
+            StatutoryRow row = repos.service().computeForMonth("2026-04").get(0);
+
+            // Before OT-04 the WEEKDAY row made this an AM half day (0.5).
+            assertThat(row.computedDaysWorked()).isEqualByComparingTo("1");
+        }
+    }
+
     // ── excel export ──────────────────────────────────────────────────────────
 
     @Test

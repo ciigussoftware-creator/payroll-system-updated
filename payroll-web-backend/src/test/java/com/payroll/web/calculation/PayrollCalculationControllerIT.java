@@ -271,7 +271,10 @@ class PayrollCalculationControllerIT {
     // ── OT authorization gate (two-switch model) ─────────────────────────────────
 
     @Test
-    void otAuthorizationGate_autoAuthorizedWhenNoSwitchSet_blockedWhenExplicitlyFalse() throws Exception {
+    void otAuthorizationGate_weekdayIgnoresTicks_explicitFalseStillEarnsOt() throws Exception {
+        // OT-02 decision 3: per-employee ticks are ignored on weekdays and Saturdays, so an explicit
+        // "No" no longer blocks weekday OT. The gate on Sundays and holidays is covered in
+        // OtHolidayCalculationIT.
         Employee autoEmp = saveEmployee(companyA.getId(), "EMP-AUTO", "Auto OT Worker");
         Employee blockedEmp = saveEmployee(companyA.getId(), "EMP-BLOCKED", "Blocked OT Worker");
         saveWorkingDays(companyA.getId(), "2026-06", 22);
@@ -286,7 +289,8 @@ class PayrollCalculationControllerIT {
         saveAttendance(blockedEmp, switchSetDay, LocalTime.of(8, 0), LocalTime.of(19, 0));
 
         // No CloudOtEmployeeAuthorization row exists for noSwitchDay at all -> auto-authorized.
-        // On switchSetDay, the switch IS set (this very row) and explicitly denies blockedEmp.
+        // On switchSetDay, the switch IS set (this very row) and says "No" for blockedEmp; on a
+        // weekday that row is ignored.
         saveOtAuth(companyA.getId(), "EMP-BLOCKED", switchSetDay, false);
 
         var result = mockMvc.perform(get(calcUrl("2026-06"))
@@ -306,8 +310,8 @@ class PayrollCalculationControllerIT {
 
         assertThat(autoRow.otHours()).isEqualByComparingTo("2.00");
         assertThat(autoRow.otPay()).isEqualByComparingTo("450.00");
-        assertThat(blockedRow.otHours()).isEqualByComparingTo("0.00");
-        assertThat(blockedRow.otPay()).isEqualByComparingTo("0.00");
+        assertThat(blockedRow.otHours()).isEqualByComparingTo("2.00");
+        assertThat(blockedRow.otPay()).isEqualByComparingTo("450.00");
     }
 
     // ── missing MonthlyPayrollInput defaults to zero ─────────────────────────────

@@ -115,7 +115,8 @@ class OtHolidayCalculationIT {
     // ── 7 (web level). All Staff OT on a WEEKDAY row is ignored — the OT-01 symptom ──
 
     @Test
-    void weekdayRowWithAllStaffOt_isIgnored_sameAsNormalDay_pendingBusinessDecision() throws Exception {
+    void weekdayRowWithAllStaffOt_isIgnored_sameAsNormalDay() throws Exception {
+        // OT-02 decision 1: All Staff OT on a working day means OT after working hours, as here.
         Employee t002 = saveEmployee(companyA.getId(), "T002");
         saveWorkingDays(companyA.getId(), 26);
         saveDayLevelConfig(companyA.getId(), HOLIDAY, DayType.WEEKDAY, true);
@@ -202,10 +203,10 @@ class OtHolidayCalculationIT {
         assertThat(row(rows, "EMP-HOME").otHours()).isEqualByComparingTo("0.00");
     }
 
-    // ── 5. Ticking only some people on a normal day blocks everyone else ─────────────
+    // ── 5. Ticking only some people on a normal day no longer blocks anyone (OT-02 D3) ──
 
     @Test
-    void normalDay_oneEmployeeTicked_untickedEmployeeLosesOt() throws Exception {
+    void normalDay_oneEmployeeTicked_untickedEmployeeStillGetsOt() throws Exception {
         Employee ticked = saveEmployee(companyA.getId(), "EMP-A");
         Employee unticked = saveEmployee(companyA.getId(), "EMP-B");
         saveWorkingDays(companyA.getId(), 26);
@@ -215,17 +216,39 @@ class OtHolidayCalculationIT {
 
         List<PayrollCalculationResponse> rows = calculate(companyA);
 
-        // Both earn the full day; OT = 17:00-19:00 = 2.00 h, but only for the ticked employee.
+        // Decision 3: ticks are ignored on weekdays. Both earn the full day + 17:00-19:00 = 2.00 h.
+        // (Before OT-04 the unticked employee got 0.00 h, losing Rs 450.)
         assertThat(row(rows, "EMP-A").daysWorked()).isEqualByComparingTo("1");
         assertThat(row(rows, "EMP-A").otHours()).isEqualByComparingTo("2.00");
         assertThat(row(rows, "EMP-B").daysWorked()).isEqualByComparingTo("1");
-        assertThat(row(rows, "EMP-B").otHours()).isEqualByComparingTo("0.00");
+        assertThat(row(rows, "EMP-B").otHours()).isEqualByComparingTo("2.00");
+        assertThat(row(rows, "EMP-B").otPay()).isEqualByComparingTo("450.00");
     }
 
-    // ── 6. Holiday with All Staff OT OFF: worked time earns nothing ──────────────────
+    // ── 5b. Weekday: Yes rows for everyone except T002 — T002 keeps OT (OT-02 D3) ───────
 
     @Test
-    void holidayWithoutAllStaffOt_workerGetsNoCreditAndNoOt_pendingBusinessDecision() throws Exception {
+    void weekday_yesRowsForEveryoneExceptT002_t002StillGetsOneHourOt() throws Exception {
+        Employee t001 = saveEmployee(companyA.getId(), "T001");
+        Employee t002 = saveEmployee(companyA.getId(), "T002");
+        saveWorkingDays(companyA.getId(), 26);
+        saveDayLevelConfig(companyA.getId(), NORMAL_WEDNESDAY, DayType.WEEKDAY, true);
+        saveOtAuth(companyA.getId(), "T001", NORMAL_WEDNESDAY, true);
+        saveAttendance(t001, NORMAL_WEDNESDAY, LocalTime.of(7, 40), LocalTime.of(17, 40));
+        saveAttendance(t002, NORMAL_WEDNESDAY, LocalTime.of(7, 40), LocalTime.of(17, 40));
+
+        PayrollCalculationResponse row = row(calculate(companyA), "T002");
+
+        // Shift ends 16:40; OT = 16:40-17:40 = 1.00 h = Rs 225.
+        assertThat(row.daysWorked()).isEqualByComparingTo("1");
+        assertThat(row.otHours()).isEqualByComparingTo("1.00");
+        assertThat(row.otPay()).isEqualByComparingTo("225.00");
+    }
+
+    // ── 6. Holiday with All Staff OT OFF and nobody ticked: nobody paid (OT-02 D12) ────
+
+    @Test
+    void holidayWithoutAllStaffOt_nobodyTicked_workerGetsNoCreditAndNoOt() throws Exception {
         Employee worker = saveEmployee(companyA.getId(), "EMP-HOL");
         saveWorkingDays(companyA.getId(), 26);
         saveDayLevelConfig(companyA.getId(), HOLIDAY, DayType.MERCANTILE_HOLIDAY, false);
@@ -237,10 +260,32 @@ class OtHolidayCalculationIT {
         assertThat(row.otHours()).isEqualByComparingTo("0.00");
     }
 
-    // ── 8. Any config row on a Saturday switches it to weekday rules ─────────────────
+    // ── 6b. Holiday with All Staff OT OFF: only an explicit Yes earns OT (OT-02 D12) ───
 
     @Test
-    void saturdayWithConfigRow_followsWeekdayRules_pendingBusinessDecision() throws Exception {
+    void holidayWithoutAllStaffOt_onlyT001Ticked_t001GetsAllHoursAsOt_othersNothing() throws Exception {
+        Employee t001 = saveEmployee(companyA.getId(), "T001");
+        Employee t002 = saveEmployee(companyA.getId(), "T002");
+        saveWorkingDays(companyA.getId(), 26);
+        saveDayLevelConfig(companyA.getId(), HOLIDAY, DayType.MERCANTILE_HOLIDAY, false);
+        saveOtAuth(companyA.getId(), "T001", HOLIDAY, true);
+        saveAttendance(t001, HOLIDAY, LocalTime.of(7, 40), LocalTime.of(17, 40));
+        saveAttendance(t002, HOLIDAY, LocalTime.of(7, 40), LocalTime.of(17, 40));
+
+        List<PayrollCalculationResponse> rows = calculate(companyA);
+
+        // 07:40-17:40 = 600 min - 60 min breaks = 540 min = 9.00 h, no day credit.
+        assertThat(row(rows, "T001").daysWorked()).isEqualByComparingTo("0");
+        assertThat(row(rows, "T001").otHours()).isEqualByComparingTo("9.00");
+        assertThat(row(rows, "T001").otPay()).isEqualByComparingTo("2025.00");
+        assertThat(row(rows, "T002").daysWorked()).isEqualByComparingTo("0");
+        assertThat(row(rows, "T002").otHours()).isEqualByComparingTo("0.00");
+    }
+
+    // ── 8. A saved WEEKDAY row on a Saturday keeps Saturday rules (OT-02 D1) ──────────
+
+    @Test
+    void saturdayWithConfigRow_paysFullSaturday() throws Exception {
         Employee withRow = saveEmployee(companyA.getId(), "EMP-SAT");
         Employee noRow = saveEmployee(companyB.getId(), "EMP-SAT");
         saveWorkingDays(companyA.getId(), 26);
@@ -253,13 +298,31 @@ class OtHolidayCalculationIT {
         PayrollCalculationResponse rowA = row(calculate(companyA), "EMP-SAT");
         PayrollCalculationResponse rowB = row(calculate(companyB), "EMP-SAT");
 
-        // No row: Saturday rules, in by 08:00 and stays to 13:20 = full day, no OT.
+        // No row: Saturday rules, in by 08:00 and stays to 13:20 = full day, no OT. Unchanged.
         assertThat(rowB.daysWorked()).isEqualByComparingTo("1");
         assertThat(rowB.otHours()).isEqualByComparingTo("0.00");
-        // WEEKDAY row: 9 h weekday shift not completed -> AM half day (07:30-11:45);
-        // OT = 11:45-13:20 = 95 min - 30 min lunch = 65 -> floored to 60 min = 1.00 h.
-        assertThat(rowA.daysWorked()).isEqualByComparingTo("0.5");
-        assertThat(rowA.otHours()).isEqualByComparingTo("1.00");
+        // Decision 1: the WEEKDAY row no longer switches Saturday to weekday rules, so the
+        // result matches the no-row case: 1 day, 0 OT, Rs 1,200 for the day.
+        // (Before OT-04: AM half day 0.5 + 1.00 h OT.)
+        assertThat(rowA.daysWorked()).isEqualByComparingTo("1");
+        assertThat(rowA.otHours()).isEqualByComparingTo("0.00");
+    }
+
+    // ── 8b. Saturday early arrival earns OT to 07:30, also with a WEEKDAY row (OT-02 D13) ──
+
+    @Test
+    void saturdayEarlyArrival_withWeekdayRow_fullDayPlusOneHourOt() throws Exception {
+        Employee emp = saveEmployee(companyA.getId(), "EMP-SAT-EARLY");
+        saveWorkingDays(companyA.getId(), 26);
+        saveDayLevelConfig(companyA.getId(), SATURDAY, DayType.WEEKDAY, false);
+        saveAttendance(emp, SATURDAY, LocalTime.of(6, 30), LocalTime.of(13, 20));
+
+        PayrollCalculationResponse row = row(calculate(companyA), "EMP-SAT-EARLY");
+
+        // 06:30-07:30 = 1.00 h OT = Rs 225, plus the full Saturday.
+        assertThat(row.daysWorked()).isEqualByComparingTo("1");
+        assertThat(row.otHours()).isEqualByComparingTo("1.00");
+        assertThat(row.otPay()).isEqualByComparingTo("225.00");
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────

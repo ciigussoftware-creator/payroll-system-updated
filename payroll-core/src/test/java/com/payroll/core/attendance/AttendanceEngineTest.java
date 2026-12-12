@@ -282,14 +282,15 @@ class AttendanceEngineTest {
     }
 
     @Test
-    void weekday_postShiftOt_notAuthorized_zeroOt() {
-        // same scan as above but per-employee switches set today and this employee not included
+    void weekday_postShiftOt_otherEmployeesTicked_stillEarnsOt() {
+        // OT-02 decision 3: per-employee ticks are ignored on weekdays.
+        // Same scan as above; switches set today and this employee not included → OT still 90 min.
         DayResult r = engine.classifyDay(
                 weekdayOtInput(true, null, List.of(entry(7, 0), exit(17, 30))));
 
         assertThat(r.getDayClassification()).isEqualTo(DayClassification.FULL_DAY);
-        assertThat(r.getOtMinutes()).isZero();
-        assertThat(r.getOtHoursDecimal()).isEqualByComparingTo("0");
+        assertThat(r.getOtMinutes()).isEqualTo(90);
+        assertThat(r.getOtHoursDecimal()).isEqualByComparingTo("1.5");
     }
 
     @Test
@@ -368,15 +369,16 @@ class AttendanceEngineTest {
     }
 
     @Test
-    void weekday_earlyArrival_noReturn_unauthorized_zeroOt() {
-        // arrive 06:00, leave 10:00, unauthorized → 0 OT, ABSENT, credit 0
+    void weekday_earlyArrival_noReturn_otherEmployeesTicked_stillEarnsPreShiftOt() {
+        // OT-02 decision 3: per-employee ticks are ignored on weekdays.
+        // arrive 06:00, leave 10:00 → ABSENT, credit 0; pre-shift [06:00, 07:30] = 90 min OT
         DayResult r = engine.classifyDay(
                 weekdayOtInput(true, null, List.of(entry(6, 0), exit(10, 0))));
 
         assertThat(r.getDayClassification()).isEqualTo(DayClassification.ABSENT);
         assertThat(r.getDayCredit()).isEqualByComparingTo("0");
-        assertThat(r.getOtMinutes()).isZero();
-        assertThat(r.getOtHoursDecimal()).isEqualByComparingTo("0");
+        assertThat(r.getOtMinutes()).isEqualTo(90);
+        assertThat(r.getOtHoursDecimal()).isEqualByComparingTo("1.5");
         assertThat(r.getFlags()).isEmpty();
     }
 
@@ -410,15 +412,16 @@ class AttendanceEngineTest {
     }
 
     @Test
-    void weekday_earlyArrival_unauthorized_zeroOt() {
-        // same sessions as qualifyingPmSession but unauthorized → 0 OT, still HALF_DAY_PM credit
+    void weekday_earlyArrival_otherEmployeesTicked_stillEarnsOt() {
+        // OT-02 decision 3: per-employee ticks are ignored on weekdays.
+        // Same sessions as morningSessionOtAgainstPmCredit with switches set → same 240 min OT.
         DayResult r = engine.classifyDay(
                 weekdayOtInput(true, null, List.of(entry(6, 0), exit(10, 0), entry(11, 30), exit(16, 15))));
 
         assertThat(r.getDayClassification()).isEqualTo(DayClassification.HALF_DAY_PM);
         assertThat(r.getDayCredit()).isEqualByComparingTo("0.5");
-        assertThat(r.getOtMinutes()).isZero();
-        assertThat(r.getOtHoursDecimal()).isEqualByComparingTo("0");
+        assertThat(r.getOtMinutes()).isEqualTo(240);
+        assertThat(r.getOtHoursDecimal()).isEqualByComparingTo("4.0");
         assertThat(r.getFlags()).isEmpty();
     }
 
@@ -467,16 +470,17 @@ class AttendanceEngineTest {
     }
 
     @Test
-    void weekday_amHalf_eveningReturn_unauthorized_zeroOt() {
-        // same sessions as above but unauthorized → 0 OT, credit 0.5 still stands
+    void weekday_amHalf_eveningReturn_otherEmployeesTicked_stillEarnsOt() {
+        // OT-02 decision 3: per-employee ticks are ignored on weekdays.
+        // Same sessions as above with switches set → same 120 min OT, credit 0.5
         DayResult r = engine.classifyDay(
                 weekdayOtInput(true, null,
                         List.of(entry(7, 0), exit(11, 15), entry(17, 0), exit(19, 0))));
 
         assertThat(r.getDayClassification()).isEqualTo(DayClassification.HALF_DAY_AM);
         assertThat(r.getDayCredit()).isEqualByComparingTo("0.5");
-        assertThat(r.getOtMinutes()).isZero();
-        assertThat(r.getOtHoursDecimal()).isEqualByComparingTo("0");
+        assertThat(r.getOtMinutes()).isEqualTo(120);
+        assertThat(r.getOtHoursDecimal()).isEqualByComparingTo("2.0");
         assertThat(r.getFlags()).isEmpty();
     }
 
