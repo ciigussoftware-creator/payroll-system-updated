@@ -14,34 +14,58 @@ class OtRulesTest {
 
     // -------------------------------------------------------------------------
     // isOtAuthorized — per-employee gate
+    // The gate applies on Sundays and holidays. OT-02 decision 3 moved these cases off WEEKDAY:
+    // on working days ticks are ignored (see the working-day tests below).
     // -------------------------------------------------------------------------
 
     @Test
-    @DisplayName("gate: switches set today, this employee TRUE → authorized")
+    @DisplayName("gate (Sunday): switches set today, this employee TRUE → authorized")
     void gate_switchesSetToday_employeeTrue_authorized() {
-        DayInput input = input(true, Boolean.TRUE);
+        DayInput input = input(DayType.SUNDAY, true, Boolean.TRUE);
         assertThat(OtRules.isOtAuthorized(input)).isTrue();
     }
 
     @Test
-    @DisplayName("gate: switches set today, this employee FALSE → NOT authorized")
+    @DisplayName("gate (Sunday): switches set today, this employee FALSE → NOT authorized")
     void gate_switchesSetToday_employeeFalse_notAuthorized() {
-        DayInput input = input(true, Boolean.FALSE);
+        DayInput input = input(DayType.SUNDAY, true, Boolean.FALSE);
         assertThat(OtRules.isOtAuthorized(input)).isFalse();
     }
 
     @Test
-    @DisplayName("gate: switches set today, this employee null → NOT authorized")
+    @DisplayName("gate (holiday): switches set today, this employee null → NOT authorized")
     void gate_switchesSetToday_employeeNull_notAuthorized() {
-        DayInput input = input(true, null);
+        DayInput input = input(DayType.MERCANTILE_HOLIDAY, true, null);
         assertThat(OtRules.isOtAuthorized(input)).isFalse();
     }
 
     @Test
-    @DisplayName("gate: no switches set today → authorized regardless of per-employee flag")
+    @DisplayName("gate (Sunday): no switches set today → authorized regardless of per-employee flag")
     void gate_noSwitchesSetToday_alwaysAuthorized() {
-        DayInput input = input(false, null);
+        DayInput input = input(DayType.SUNDAY, false, null);
         assertThat(OtRules.isOtAuthorized(input)).isTrue();
+    }
+
+    @Test
+    @DisplayName("OT-02 D3: weekday ignores ticks: explicit No or no row while others are ticked → authorized")
+    void weekday_ticksIgnored_authorized() {
+        assertThat(OtRules.isOtAuthorized(input(DayType.WEEKDAY, true, Boolean.FALSE))).isTrue();
+        assertThat(OtRules.isOtAuthorized(input(DayType.WEEKDAY, true, null))).isTrue();
+    }
+
+    @Test
+    @DisplayName("OT-02 D3: Saturday ignores ticks: explicit No or no row while others are ticked → authorized")
+    void saturday_ticksIgnored_authorized() {
+        assertThat(OtRules.isOtAuthorized(input(DayType.SATURDAY, true, Boolean.FALSE))).isTrue();
+        assertThat(OtRules.isOtAuthorized(input(DayType.SATURDAY, true, null))).isTrue();
+    }
+
+    @Test
+    @DisplayName("Peeling on a weekday keeps the gate (out of OT-04 scope, OT-02 #9)")
+    void peelingWeekday_gateStillApplies() {
+        DayInput input = new DayInput(EmployeeCategory.PEELING, LocalDate.of(2026, 6, 18),
+                DayType.WEEKDAY, List.of(), false, Boolean.FALSE, true, List.of());
+        assertThat(OtRules.isOtAuthorized(input)).isFalse();
     }
 
     // -------------------------------------------------------------------------
@@ -119,11 +143,12 @@ class OtRulesTest {
     // builder helper
     // -------------------------------------------------------------------------
 
-    private static DayInput input(boolean anyPerEmployeeSwitchSetToday, Boolean perEmployeeOtAuthorized) {
+    private static DayInput input(DayType dayType,
+                                  boolean anyPerEmployeeSwitchSetToday, Boolean perEmployeeOtAuthorized) {
         return new DayInput(
                 EmployeeCategory.STANDARD,
                 LocalDate.of(2026, 6, 18),
-                DayType.WEEKDAY,
+                dayType,
                 List.of(),
                 true,
                 perEmployeeOtAuthorized,

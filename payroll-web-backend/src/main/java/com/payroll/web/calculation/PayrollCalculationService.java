@@ -4,6 +4,7 @@ import com.payroll.core.attendance.AttendanceConstants;
 import com.payroll.core.attendance.AttendanceEngine;
 import com.payroll.core.attendance.DayInput;
 import com.payroll.core.attendance.DayResult;
+import com.payroll.core.attendance.DayTypeResolver;
 import com.payroll.core.attendance.Scan;
 import com.payroll.core.constants.PayrollConstants;
 import com.payroll.core.engine.GrossSalaryEngine;
@@ -211,19 +212,7 @@ public class PayrollCalculationService {
     }
 
     private com.payroll.core.attendance.DayType resolveDayType(LocalDate date, CloudDayLevelOTConfig config) {
-        if (config != null) {
-            return switch (config.getDayType()) {
-                case SUNDAY             -> com.payroll.core.attendance.DayType.SUNDAY;
-                case MERCANTILE_HOLIDAY -> com.payroll.core.attendance.DayType.MERCANTILE_HOLIDAY;
-                case SPECIAL            -> com.payroll.core.attendance.DayType.SPECIAL;
-                case WEEKDAY            -> com.payroll.core.attendance.DayType.WEEKDAY;
-            };
-        }
-        return switch (date.getDayOfWeek()) {
-            case SUNDAY   -> com.payroll.core.attendance.DayType.SUNDAY;
-            case SATURDAY -> com.payroll.core.attendance.DayType.SATURDAY;
-            default       -> com.payroll.core.attendance.DayType.WEEKDAY;
-        };
+        return DayTypeResolver.resolve(date, config != null ? config.getDayType() : null);
     }
 
     private com.payroll.core.attendance.ScanType toAttScanType(com.payroll.core.entity.ScanType t) {

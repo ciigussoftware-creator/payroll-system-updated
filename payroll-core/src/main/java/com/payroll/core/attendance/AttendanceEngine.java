@@ -247,10 +247,21 @@ public class AttendanceEngine {
 
         if (!arrival.isAfter(AttendanceConstants.FLEX_ARRIVAL_END)
                 && !lastExit.isBefore(AttendanceConstants.SATURDAY_END)) {
+            LocalDateTime firstStart = sessions.get(0).getStart();
+            LocalDateTime creditEnd  = firstStart.toLocalDate().atTime(AttendanceConstants.SATURDAY_END);
+
+            if (arrival.isBefore(AttendanceConstants.FLEX_ARRIVAL_START)) {
+                // OT-02 decision 13: early arrival works like a weekday (classifyWeekdayEarly):
+                // OT from arrival to 07:30 plus time after SATURDAY_END, each window floored separately.
+                LocalDateTime shiftBound = firstStart.toLocalDate().atTime(AttendanceConstants.SHIFT_START_BOUNDARY);
+                LocalDateTime lastEnd    = sessions.get(sessions.size() - 1).getEnd();
+                int preOt  = computeOtOutsideCredit(input, shiftBound, lastEnd, sessions);  // before 07:30 only
+                int postOt = computeOtOutsideCredit(input, firstStart, creditEnd, sessions); // after 13:20 only
+                return fullDayResult(preOt + postOt);
+            }
+
             // FULL_DAY: credit 1.0, OT = any time worked past SATURDAY_END
-            LocalDateTime creditStart = sessions.get(0).getStart();
-            LocalDateTime creditEnd   = creditStart.toLocalDate().atTime(AttendanceConstants.SATURDAY_END);
-            return buildFullDayResult(input, creditStart, creditEnd, sessions);
+            return buildFullDayResult(input, firstStart, creditEnd, sessions);
         }
 
         if (arrival.isAfter(AttendanceConstants.FLEX_ARRIVAL_END)) {
@@ -262,7 +273,11 @@ public class AttendanceEngine {
     }
 
     private DayResult classifyMercantileHoliday(DayInput input, List<Session> sessions) {
-        if (!input.isDayLevelOtOn()) return ABSENT_CLEAN;
+        // OT-02 decision 12: with All Staff OT off, only an explicit "Yes" earns OT; nobody
+        // ticked = nobody paid. With All Staff OT on, the per-employee gate applies as before.
+        if (!input.isDayLevelOtOn() && !Boolean.TRUE.equals(input.getPerEmployeeOtAuthorized())) {
+            return ABSENT_CLEAN;
+        }
         return otDayResult(computeAllSessionsOt(input, sessions));
     }
 
