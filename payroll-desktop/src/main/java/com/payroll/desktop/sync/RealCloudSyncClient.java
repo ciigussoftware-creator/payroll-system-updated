@@ -157,17 +157,24 @@ public class RealCloudSyncClient implements CloudSyncClient {
 
             int accepted = 0, updated = 0, rejected = 0;
             List<String> reasons = new ArrayList<>();
+            List<String> syncedCodes = new ArrayList<>();
             for (CloudEmployeeSyncResultDto result : results) {
                 switch (result.status()) {
-                    case "ACCEPTED" -> accepted++;
-                    case "UPDATED" -> updated++;
+                    case "ACCEPTED" -> {
+                        accepted++;
+                        syncedCodes.add(result.employeeCode());
+                    }
+                    case "UPDATED" -> {
+                        updated++;
+                        syncedCodes.add(result.employeeCode());
+                    }
                     default -> {
                         rejected++;
                         reasons.add(result.employeeCode() + ": " + result.reason());
                     }
                 }
             }
-            return new EmployeeSyncPushResult(accepted, updated, rejected, reasons);
+            return new EmployeeSyncPushResult(accepted, updated, rejected, reasons, syncedCodes);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();

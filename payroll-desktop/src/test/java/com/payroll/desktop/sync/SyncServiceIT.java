@@ -439,4 +439,96 @@ class SyncServiceIT {
             assertThat(otAuthRepo.findPendingDeletions()).hasSize(1);
         }
     }
+
+    // ── NV-03: deleted and deactivated employees reach the cloud as inactive ──
+
+    private static SyncService service(DatabaseManager db, StubCloudSyncClient stub) {
+        var sf = db.getSessionFactory();
+        return new SyncService(new EmployeeRepository(sf), new WorkingDaysConfigRepository(sf),
+                new DayLevelOTConfigRepository(sf), new OtEmployeeAuthorizationRepository(sf),
+                new AttendanceRecordRepository(sf), stub);
+    }
+
+    @Test
+    void deletedEmployeeIsPushedFirstAsInactiveWithoutCardAndClearedOnceConfirmed(@TempDir Path tempDir) throws IOException {
+        try (DatabaseManager db = new DatabaseManager(tempDir)) {
+            EmployeeRepository empRepo = new EmployeeRepository(db.getSessionFactory());
+            StubCloudSyncClient stub = new StubCloudSyncClient();
+            savedEmployee(empRepo, "EMP-001");
+            Employee leaver = savedEmployee(empRepo, "EMP-002");
+
+            empRepo.deleteById(leaver.getId(), "admin");
+            service(db, stub).syncUnsyncedRecords();
+
+            assertThat(stub.getLastEmployees())
+                    .extracting(Employee::getEmployeeCode, Employee::isActive, Employee::getRfidCardId)
+                    .containsExactly(
+                            tuple("EMP-002", false, null),
+                            tuple("EMP-001", true, "RFID-EMP-001"));
+            Employee sent = stub.getLastEmployees().get(0);
+            assertThat(sent.getName()).isEqualTo("Worker EMP-002");
+            assertThat(sent.getGrossDailySalary()).isEqualByComparingTo("1200.00");
+            assertThat(empRepo.findPendingDeactivations()).isEmpty();
+
+            service(db, stub).syncUnsyncedRecords();
+            assertThat(stub.getLastEmployees()).extracting(Employee::getEmployeeCode).containsExactly("EMP-001");
+        }
+    }
+
+    @Test
+    void failedEmployeePushKeepsPendingDeactivationForTheNextRun(@TempDir Path tempDir) throws IOException {
+        try (DatabaseManager db = new DatabaseManager(tempDir)) {
+            EmployeeRepository empRepo = new EmployeeRepository(db.getSessionFactory());
+            StubCloudSyncClient stub = new StubCloudSyncClient();
+            Employee leaver = savedEmployee(empRepo, "EMP-002");
+            empRepo.deleteById(leaver.getId(), "admin");
+
+            stub.setFailEmployeePush(true);
+            service(db, stub).syncUnsyncedRecords();
+            assertThat(empRepo.findPendingDeactivations())
+                    .extracting(PendingEmployeeDeactivation::getEmployeeCode).containsExactly("EMP-002");
+
+            stub.setFailEmployeePush(false);
+            service(db, stub).syncUnsyncedRecords();
+            assertThat(stub.getLastEmployees())
+                    .extracting(Employee::getEmployeeCode, Employee::isActive)
+                    .containsExactly(tuple("EMP-002", false));
+            assertThat(empRepo.findPendingDeactivations()).isEmpty();
+        }
+    }
+
+    @Test
+    void reusedEmployeeCodeDropsThePendingDeactivation(@TempDir Path tempDir) throws IOException {
+        try (DatabaseManager db = new DatabaseManager(tempDir)) {
+            EmployeeRepository empRepo = new EmployeeRepository(db.getSessionFactory());
+            StubCloudSyncClient stub = new StubCloudSyncClient();
+            Employee leaver = savedEmployee(empRepo, "EMP-002");
+            empRepo.deleteById(leaver.getId(), "admin");
+            savedEmployee(empRepo, "EMP-002"); // new hire given the same code
+
+            service(db, stub).syncUnsyncedRecords();
+
+            assertThat(stub.getLastEmployees())
+                    .extracting(Employee::getEmployeeCode, Employee::isActive)
+                    .containsExactly(tuple("EMP-002", true));
+            assertThat(empRepo.findPendingDeactivations()).isEmpty();
+        }
+    }
+
+    @Test
+    void deactivatedEmployeeIsPushedAsInactive(@TempDir Path tempDir) throws IOException {
+        try (DatabaseManager db = new DatabaseManager(tempDir)) {
+            EmployeeRepository empRepo = new EmployeeRepository(db.getSessionFactory());
+            StubCloudSyncClient stub = new StubCloudSyncClient();
+            Employee emp = savedEmployee(empRepo, "EMP-001");
+            empRepo.deactivate(emp.getId());
+
+            service(db, stub).syncUnsyncedRecords();
+
+            assertThat(stub.getLastEmployees())
+                    .extracting(Employee::getEmployeeCode, Employee::isActive, Employee::getRfidCardId)
+                    .containsExactly(tuple("EMP-001", false, "RFID-EMP-001"));
+            assertThat(empRepo.findPendingDeactivations()).isEmpty();
+        }
+    }
 }

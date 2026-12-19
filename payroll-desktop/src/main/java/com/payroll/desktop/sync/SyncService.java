@@ -15,8 +15,10 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Runs a full sync in dependency order: employees first (the cloud must know about an
@@ -60,13 +62,20 @@ public class SyncService {
         }
 
         List<Employee> employees = employeeRepo.findAll();
+        List<PendingEmployeeDeactivation> deactivations = pendingDeactivations(employees);
+        List<Employee> employeeBatch = new ArrayList<>(deactivations.size() + employees.size());
+        // Deactivations go first: they clear the deleted employee's RFID card in the cloud before
+        // an employee who was given that card is sent.
+        deactivations.forEach(d -> employeeBatch.add(d.toInactiveEmployee()));
+        employeeBatch.addAll(employees);
         EmployeeSyncPushResult employeeResult;
         try {
-            employeeResult = client.pushEmployees(employees);
+            employeeResult = client.pushEmployees(employeeBatch);
         } catch (SyncException e) {
-            LOG.warn("Rejecting employee sync batch ({} employees): {}", employees.size(), e.getMessage());
-            return new SyncRunResult(0, employees.size(), 0, 0, 0, 0, 0, 0, 0, 0, 0, false, true, false);
+            LOG.warn("Rejecting employee sync batch ({} employees): {}", employeeBatch.size(), e.getMessage());
+            return new SyncRunResult(0, employeeBatch.size(), 0, 0, 0, 0, 0, 0, 0, 0, 0, false, true, false);
         }
+        clearConfirmedDeactivations(deactivations, employeeResult);
 
         List<WorkingDaysConfig> workingDaysConfigs = workingDaysConfigRepo.findAll();
         WorkingDaysSyncPushResult workingDaysResult;
@@ -125,6 +134,39 @@ public class SyncService {
                 otConfigResult.synced(), otConfigResult.rejected(),
                 otAuthResult.synced(), otAuthResult.rejected(),
                 attempted, synced, failed, false, false, false);
+    }
+
+    /**
+     * NV-03: employees deleted locally that the cloud still has to deactivate. If the employee code
+     * has since been given to a new employee, the queued entry is dropped: sending it would
+     * deactivate the new employee, who is pushed with the same code.
+     */
+    private List<PendingEmployeeDeactivation> pendingDeactivations(List<Employee> employees) {
+        Set<String> liveCodes = new HashSet<>();
+        for (Employee employee : employees) {
+            liveCodes.add(employee.getEmployeeCode());
+        }
+        List<PendingEmployeeDeactivation> toSend = new ArrayList<>();
+        for (PendingEmployeeDeactivation pending : employeeRepo.findPendingDeactivations()) {
+            if (liveCodes.contains(pending.getEmployeeCode())) {
+                employeeRepo.clearPendingDeactivation(pending.getEmployeeCode());
+            } else {
+                toSend.add(pending);
+            }
+        }
+        return toSend;
+    }
+
+    private void clearConfirmedDeactivations(List<PendingEmployeeDeactivation> sent, EmployeeSyncPushResult result) {
+        Set<String> confirmed = new HashSet<>(result.syncedCodes());
+        for (PendingEmployeeDeactivation pending : sent) {
+            if (confirmed.contains(pending.getEmployeeCode())) {
+                employeeRepo.clearPendingDeactivation(pending.getEmployeeCode());
+            } else {
+                LOG.warn("Cloud did not confirm deactivation of deleted employee {}; will retry next sync",
+                        pending.getEmployeeCode());
+            }
+        }
     }
 
     /** OT-03: rows deleted locally are sent as deletes, since the cloud otherwise only upserts. */

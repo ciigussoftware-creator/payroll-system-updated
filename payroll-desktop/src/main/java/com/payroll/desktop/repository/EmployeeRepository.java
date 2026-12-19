@@ -1,9 +1,11 @@
 package com.payroll.desktop.repository;
 
 import com.payroll.core.entity.Employee;
+import com.payroll.desktop.sync.PendingEmployeeDeactivation;
 import org.hibernate.Session;
 import org.hibernate.SessionFactory;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -97,10 +99,30 @@ public class EmployeeRepository {
      * Permanently deletes an employee and cascades to every dependent row
      * (attendance records, statutory overrides, notes, OT authorizations)
      * so no orphaned records remain.
+     *
+     * <p>NV-03: in the same transaction it queues the employee to be deactivated in the cloud,
+     * since the full-push sync never sends a deleted employee again and the cloud would keep
+     * paying them. See {@link PendingEmployeeDeactivation}.
      */
-    public void deleteById(Long id) {
+    public void deleteById(Long id, String deletedBy) {
         try (Session session = sessionFactory.openSession()) {
             session.beginTransaction();
+            Employee employee = session.get(Employee.class, id);
+            if (employee == null) {
+                session.getTransaction().rollback();
+                return;
+            }
+            PendingEmployeeDeactivation pending = session.createQuery(
+                            "FROM PendingEmployeeDeactivation WHERE employeeCode = :code",
+                            PendingEmployeeDeactivation.class)
+                    .setParameter("code", employee.getEmployeeCode())
+                    .uniqueResult();
+            if (pending != null) {
+                session.remove(pending);
+                session.flush();
+            }
+            session.persist(PendingEmployeeDeactivation.of(employee, deletedBy, Instant.now()));
+
             session.createMutationQuery("DELETE FROM AttendanceRecord WHERE employee.id = :id")
                     .setParameter("id", id)
                     .executeUpdate();
@@ -115,6 +137,24 @@ public class EmployeeRepository {
                     .executeUpdate();
             session.createMutationQuery("DELETE FROM Employee WHERE id = :id")
                     .setParameter("id", id)
+                    .executeUpdate();
+            session.getTransaction().commit();
+        }
+    }
+
+    /** Deleted employees not yet confirmed as deactivated by the cloud (NV-03). */
+    public List<PendingEmployeeDeactivation> findPendingDeactivations() {
+        try (Session session = sessionFactory.openSession()) {
+            return session.createQuery("FROM PendingEmployeeDeactivation ORDER BY id",
+                    PendingEmployeeDeactivation.class).list();
+        }
+    }
+
+    public void clearPendingDeactivation(String employeeCode) {
+        try (Session session = sessionFactory.openSession()) {
+            session.beginTransaction();
+            session.createMutationQuery("DELETE FROM PendingEmployeeDeactivation WHERE employeeCode = :code")
+                    .setParameter("code", employeeCode)
                     .executeUpdate();
             session.getTransaction().commit();
         }

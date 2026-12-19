@@ -64,6 +64,13 @@ public class StubCloudSyncClient implements CloudSyncClient {
         return employeePushCount;
     }
 
+    private List<Employee> lastEmployees = List.of();
+
+    /** The employee batch from the most recent pushEmployees call, in the order it was sent. */
+    public List<Employee> getLastEmployees() {
+        return lastEmployees;
+    }
+
     /** Ordered log of calls made ("employees:<n>" / "workingDays:<n>" / "otConfigs:<n>" / "otAuths:<n>" / "attendance:<uuid>") — used to assert call order. */
     public List<String> getCallLog() {
         return callLog;
@@ -78,10 +85,12 @@ public class StubCloudSyncClient implements CloudSyncClient {
     public EmployeeSyncPushResult pushEmployees(List<Employee> employees) throws SyncException {
         callLog.add("employees:" + employees.size());
         employeePushCount++;
+        lastEmployees = List.copyOf(employees);
         if (failEmployeePush) {
             throw new SyncException("Stub: forced employee push failure");
         }
-        return new EmployeeSyncPushResult(employees.size(), 0, 0, List.of());
+        return new EmployeeSyncPushResult(employees.size(), 0, 0, List.of(),
+                employees.stream().map(Employee::getEmployeeCode).toList());
     }
 
     @Override

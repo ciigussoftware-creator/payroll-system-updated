@@ -172,6 +172,8 @@ class RealCloudSyncClientTest {
         assertThat(result.updated()).isEqualTo(1);
         assertThat(result.rejected()).isEqualTo(0);
         assertThat(result.synced()).isEqualTo(2);
+        // NV-03: confirmed codes let SyncService clear a queued deactivation.
+        assertThat(result.syncedCodes()).containsExactly("E1", "E2");
     }
 
     @Test
@@ -184,6 +186,7 @@ class RealCloudSyncClientTest {
 
         assertThat(result.rejected()).isEqualTo(1);
         assertThat(result.rejectedReasons()).containsExactly("E1: duplicate rfidCardId");
+        assertThat(result.syncedCodes()).isEmpty();
     }
 
     // ── OT-03: OT authorization deletes ────────────────────────────────────────

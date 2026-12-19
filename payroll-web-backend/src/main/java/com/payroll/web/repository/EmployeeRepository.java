@@ -9,4 +9,5 @@ import java.util.Optional;
 public interface EmployeeRepository extends JpaRepository<Employee, Long> {
     Optional<Employee> findByEmployeeCodeAndCompanyId(String employeeCode, Long companyId);
 
-    List<Employee> findByCompanyIdAndIsActiveTrue(Long companyId);}
+    List<Employee> findByCompanyIdAndIsActiveTrue(Long companyId);
+}

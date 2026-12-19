@@ -10,6 +10,7 @@ import com.payroll.core.entity.PayrollCalculation;
 import com.payroll.core.entity.StatutoryOverride;
 import com.payroll.core.entity.UserAccount;
 import com.payroll.core.entity.WorkingDaysConfig;
+import com.payroll.desktop.sync.PendingEmployeeDeactivation;
 import com.payroll.desktop.sync.PendingOtAuthorizationDeletion;
 import org.hibernate.SessionFactory;
 import org.hibernate.boot.MetadataSources;
@@ -87,7 +88,9 @@ public class DatabaseManager implements AutoCloseable {
                     .addAnnotatedClass(StatutoryOverride.class)
                     .addAnnotatedClass(UserAccount.class)
                     .addAnnotatedClass(WorkingDaysConfig.class)
-                    .addAnnotatedClass(PendingOtAuthorizationDeletion.class)                    .buildMetadata()
+                    .addAnnotatedClass(PendingOtAuthorizationDeletion.class)
+                    .addAnnotatedClass(PendingEmployeeDeactivation.class)
+                    .buildMetadata()
                     .buildSessionFactory();
         } catch (Exception e) {
             StandardServiceRegistryBuilder.destroy(registry);

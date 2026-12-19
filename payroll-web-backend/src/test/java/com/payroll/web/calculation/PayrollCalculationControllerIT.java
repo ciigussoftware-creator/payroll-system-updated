@@ -246,6 +246,71 @@ class PayrollCalculationControllerIT {
                 .andExpect(jsonPath("$[0].workingDaysNotSet").value(false));
     }
 
+    // ── NV-03: deactivated employees are not paid ─────────────────────────────────
+
+    private EmployeeSyncRequest employeeSync(String code, String name, String rfid, boolean active) {
+        return new EmployeeSyncRequest(code, name, rfid, EmployeeCategory.STANDARD,
+                new BigDecimal("1200.00"), new BigDecimal("0.08"), new BigDecimal("0.12"),
+                new BigDecimal("0.03"), active);
+    }
+
+    private void syncEmployees(String apiKey, EmployeeSyncRequest... requests) throws Exception {
+        mockMvc.perform(post("/api/sync/employees")
+                        .header("X-API-Key", apiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(requests))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void deactivatedThroughSync_isNoLongerPaid() throws Exception {
+        String apiKey = apiKeyFor(companyA.getId());
+        syncEmployees(apiKey,
+                employeeSync("EMP-STAY", "Stays", "RFID-STAY", true),
+                employeeSync("EMP-LEAVE", "Leaves", "RFID-LEAVE", true));
+        saveWorkingDays(companyA.getId(), "2026-04", 23);
+
+        mockMvc.perform(get(calcUrl("2026-04"))
+                        .header("Authorization", "Bearer " + token)
+                        .param("companyId", String.valueOf(companyA.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2));
+
+        // The desktop sends the leaver as inactive (deactivated, or deleted: the card is cleared).
+        syncEmployees(apiKey,
+                employeeSync("EMP-LEAVE", "Leaves", null, false),
+                employeeSync("EMP-STAY", "Stays", "RFID-STAY", true));
+
+        mockMvc.perform(get(calcUrl("2026-04"))
+                        .header("Authorization", "Bearer " + token)
+                        .param("companyId", String.valueOf(companyA.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].employeeCode").value("EMP-STAY"));
+
+        Employee leaver = employeeRepository
+                .findByEmployeeCodeAndCompanyId("EMP-LEAVE", companyA.getId()).orElseThrow();
+        assertThat(leaver.isActive()).isFalse();
+        assertThat(leaver.getRfidCardId()).isNull();
+    }
+
+    @Test
+    void deletedEmployeesCardCanBeGivenToANewEmployeeInTheSameBatch() throws Exception {
+        String apiKey = apiKeyFor(companyA.getId());
+        syncEmployees(apiKey, employeeSync("EMP-OLD", "Old", "RFID-SHARED", true));
+
+        // The desktop puts the deactivation first, so the card is free when the new hire arrives.
+        mockMvc.perform(post("/api/sync/employees")
+                        .header("X-API-Key", apiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(
+                                employeeSync("EMP-OLD", "Old", null, false),
+                                employeeSync("EMP-NEW", "New", "RFID-SHARED", true)))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("UPDATED"))
+                .andExpect(jsonPath("$[1].status").value("ACCEPTED"));
+    }
+
     // ── OT + break-in-window regression (DEF-006 must NOT be inherited) ─────────
 
     @Test

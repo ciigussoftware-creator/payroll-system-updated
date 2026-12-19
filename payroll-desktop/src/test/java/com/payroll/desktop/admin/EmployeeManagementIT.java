@@ -219,6 +219,72 @@ class EmployeeManagementIT {
         }
     }
 
+    // ── NV-03: the cloud has to hear about deactivations and deletes ─────────
+
+    @Test
+    void deactivateSetsInactiveAndWritesAuditEntry(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repo = new EmployeeRepository(db.getSessionFactory());
+            var service = new EmployeeManagementService(repo,
+                    new AttendanceRecordRepository(db.getSessionFactory()),
+                    new AuditLogRepository(db.getSessionFactory()));
+            var auditRepo = new AuditLogRepository(db.getSessionFactory());
+            Employee emp = repo.save(newEmployee("EMP-001", "RFID-001"));
+
+            service.deactivate(emp, "admin1");
+
+            assertThat(repo.findById(emp.getId()).orElseThrow().isActive()).isFalse();
+            assertThat(auditRepo.findAll()).anySatisfy(entry -> {
+                assertThat(entry.getAction()).isEqualTo("EMPLOYEE_DEACTIVATED");
+                assertThat(entry.getTargetRef()).isEqualTo("EMP-001");
+                assertThat(entry.getUsername()).isEqualTo("admin1");
+            });
+        }
+    }
+
+    @Test
+    void deleteQueuesTheEmployeeToBeDeactivatedInTheCloud(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repo = new EmployeeRepository(db.getSessionFactory());
+            var service = new EmployeeManagementService(repo,
+                    new AttendanceRecordRepository(db.getSessionFactory()),
+                    new AuditLogRepository(db.getSessionFactory()));
+            Employee emp = repo.save(newEmployee("EMP-001", "RFID-001"));
+
+            service.deleteEmployee(emp, "super1");
+
+            assertThat(repo.findPendingDeactivations()).singleElement().satisfies(p -> {
+                assertThat(p.getEmployeeCode()).isEqualTo("EMP-001");
+                assertThat(p.getDeletedBy()).isEqualTo("super1");
+                assertThat(p.getDeletedAt()).isNotNull();
+                Employee inactive = p.toInactiveEmployee();
+                assertThat(inactive.isActive()).isFalse();
+                assertThat(inactive.getRfidCardId()).isNull();
+                assertThat(inactive.getName()).isEqualTo("Worker EMP-001");
+                assertThat(inactive.getGrossDailySalary()).isEqualByComparingTo("1500.00");
+            });
+        }
+    }
+
+    @Test
+    void deletingAReusedCodeAgainKeepsOneQueuedEntry(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repo = new EmployeeRepository(db.getSessionFactory());
+            var service = new EmployeeManagementService(repo,
+                    new AttendanceRecordRepository(db.getSessionFactory()),
+                    new AuditLogRepository(db.getSessionFactory()));
+            service.deleteEmployee(repo.save(newEmployee("EMP-001", "RFID-001")), "super1");
+            Employee rehired = newEmployee("EMP-001", "RFID-002");
+            rehired.setName("Second Worker");
+            service.deleteEmployee(repo.save(rehired), "super2");
+
+            assertThat(repo.findPendingDeactivations()).singleElement().satisfies(p -> {
+                assertThat(p.getName()).isEqualTo("Second Worker");
+                assertThat(p.getDeletedBy()).isEqualTo("super2");
+            });
+        }
+    }
+
     // ── helper ────────────────────────────────────────────────────────────────
 
     private static Employee newEmployee(String code, String rfid) {

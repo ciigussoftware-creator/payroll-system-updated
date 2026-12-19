@@ -155,7 +155,7 @@ public class EmployeesScreen extends BorderPane {
         alert.setContentText("Their attendance records will be kept. This cannot be undone here.");
         alert.showAndWait().ifPresent(btn -> {
             if (btn == ButtonType.OK) {
-                repository.deactivate(emp.getId());
+                managementService.deactivate(emp, session.getUsername());
                 refreshData();
             }
         });
