@@ -19,11 +19,13 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 class SyncServiceIT {
 
@@ -377,6 +379,64 @@ class SyncServiceIT {
             assertThat(stub.getCallLog()).containsExactly(
                     "employees:1", "workingDays:1", "otConfigs:0", "otAuths:0", "attendance:" + r.getSyncUuid());
             assertThat(repo.findUnsynced()).isEmpty();
+        }
+    }
+
+    // ── OT-03: per-employee OT deletes reach the cloud ──────────────────────────
+
+    @Test
+    void deletedOtAuthorizationIsPushedAsDeleteAndClearedOnceConfirmed(@TempDir Path tempDir) throws IOException {
+        try (DatabaseManager db = new DatabaseManager(tempDir)) {
+            EmployeeRepository empRepo = new EmployeeRepository(db.getSessionFactory());
+            AttendanceRecordRepository repo = new AttendanceRecordRepository(db.getSessionFactory());
+            DayLevelOTConfigRepository otConfigRepo = new DayLevelOTConfigRepository(db.getSessionFactory());
+            OtEmployeeAuthorizationRepository otAuthRepo = new OtEmployeeAuthorizationRepository(db.getSessionFactory());
+            WorkingDaysConfigRepository workingDaysRepo = new WorkingDaysConfigRepository(db.getSessionFactory());
+            StubCloudSyncClient stub = new StubCloudSyncClient();
+            SyncService service = new SyncService(empRepo, workingDaysRepo, otConfigRepo, otAuthRepo, repo, stub);
+
+            Employee t001 = savedEmployee(empRepo, "T001");
+            Employee t002 = savedEmployee(empRepo, "T002");
+            LocalDate holiday = LocalDate.of(2026, 12, 8);
+            otAuthRepo.upsert(t001.getId(), holiday, false, "admin");
+            otAuthRepo.upsert(t002.getId(), holiday, false, "admin");
+            otAuthRepo.deleteAndQueueCloudDeletion(t002.getId(), holiday, "admin");
+
+            service.syncUnsyncedRecords();
+
+            assertThat(stub.getLastOtAuthorizations())
+                    .extracting(OtAuthorizationRecord::employeeCode, OtAuthorizationRecord::deleted)
+                    .containsExactlyInAnyOrder(tuple("T001", false), tuple("T002", true));
+            assertThat(otAuthRepo.findPendingDeletions()).isEmpty();
+
+            // The next run sends no delete again.
+            service.syncUnsyncedRecords();
+            assertThat(stub.getLastOtAuthorizations())
+                    .extracting(OtAuthorizationRecord::employeeCode)
+                    .containsExactly("T001");
+        }
+    }
+
+    @Test
+    void failedOtPushKeepsPendingDeletionForTheNextRun(@TempDir Path tempDir) throws IOException {
+        try (DatabaseManager db = new DatabaseManager(tempDir)) {
+            EmployeeRepository empRepo = new EmployeeRepository(db.getSessionFactory());
+            AttendanceRecordRepository repo = new AttendanceRecordRepository(db.getSessionFactory());
+            DayLevelOTConfigRepository otConfigRepo = new DayLevelOTConfigRepository(db.getSessionFactory());
+            OtEmployeeAuthorizationRepository otAuthRepo = new OtEmployeeAuthorizationRepository(db.getSessionFactory());
+            WorkingDaysConfigRepository workingDaysRepo = new WorkingDaysConfigRepository(db.getSessionFactory());
+            StubCloudSyncClient stub = new StubCloudSyncClient();
+            stub.setFailOtAuthPush(true);
+            SyncService service = new SyncService(empRepo, workingDaysRepo, otConfigRepo, otAuthRepo, repo, stub);
+
+            Employee t002 = savedEmployee(empRepo, "T002");
+            LocalDate holiday = LocalDate.of(2026, 12, 8);
+            otAuthRepo.upsert(t002.getId(), holiday, false, "admin");
+            otAuthRepo.deleteAndQueueCloudDeletion(t002.getId(), holiday, "admin");
+
+            service.syncUnsyncedRecords();
+
+            assertThat(otAuthRepo.findPendingDeletions()).hasSize(1);
         }
     }
 }

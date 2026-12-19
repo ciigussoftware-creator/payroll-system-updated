@@ -130,10 +130,10 @@ class OtHolidayCalculationIT {
         assertThat(row.otPay()).isEqualByComparingTo("225.00");
     }
 
-    // ── 2. Holiday: only employees with an authorized row get OT ─────────────────────
+    // ── 2. Holiday with All Staff OT on: everyone except an explicit No (OT-03) ────────
 
     @Test
-    void holidayWithAllStaffOt_tickedEmployeeGetsOt_employeeWithNoRowGetsNone() throws Exception {
+    void holidayWithAllStaffOt_employeeWithNoRowAlsoGetsOt() throws Exception {
         Employee ticked = saveEmployee(companyA.getId(), "EMP-TICKED");
         Employee newHire = saveEmployee(companyA.getId(), "EMP-NEW");
         saveWorkingDays(companyA.getId(), 26);
@@ -145,11 +145,67 @@ class OtHolidayCalculationIT {
 
         List<PayrollCalculationResponse> rows = calculate(companyA);
 
-        // 08:00-17:00 = 540 min - 60 min breaks = 480 min = 8.00 h
+        // 08:00-17:00 = 540 min - 60 min breaks = 480 min = 8.00 h.
+        // OT-03: a row is an exception to the day's default, so the new hire with no row is paid
+        // too. (Before OT-03 the new hire got 0.00 h because another employee had a row.)
         assertThat(row(rows, "EMP-TICKED").daysWorked()).isEqualByComparingTo("0");
         assertThat(row(rows, "EMP-TICKED").otHours()).isEqualByComparingTo("8.00");
         assertThat(row(rows, "EMP-NEW").daysWorked()).isEqualByComparingTo("0");
-        assertThat(row(rows, "EMP-NEW").otHours()).isEqualByComparingTo("0.00");
+        assertThat(row(rows, "EMP-NEW").otHours()).isEqualByComparingTo("8.00");
+    }
+
+    // ── 2b. Holiday with All Staff OT on: one explicit No excludes only that employee ──
+
+    @Test
+    void holidayWithAllStaffOt_oneExplicitNo_excludesOnlyThatEmployee() throws Exception {
+        Employee t001 = saveEmployee(companyA.getId(), "T001");
+        Employee t002 = saveEmployee(companyA.getId(), "T002");
+        saveWorkingDays(companyA.getId(), 26);
+        saveDayLevelConfig(companyA.getId(), HOLIDAY, DayType.MERCANTILE_HOLIDAY, true);
+        saveOtAuth(companyA.getId(), "T002", HOLIDAY, false);
+        saveAttendance(t001, HOLIDAY, LocalTime.of(7, 40), LocalTime.of(17, 40));
+        saveAttendance(t002, HOLIDAY, LocalTime.of(7, 40), LocalTime.of(17, 40));
+
+        List<PayrollCalculationResponse> rows = calculate(companyA);
+
+        // The OT-03 ticket example: T002 gets 0, everyone else gets all hours as OT.
+        assertThat(row(rows, "T001").otHours()).isEqualByComparingTo("9.00");
+        assertThat(row(rows, "T001").otPay()).isEqualByComparingTo("2025.00");
+        assertThat(row(rows, "T002").otHours()).isEqualByComparingTo("0.00");
+    }
+
+    // ── 2c. Sunday follows the same rule (OT-03, owner decision Q1a) ──────────────────
+
+    @Test
+    void unconfiguredSunday_oneExplicitNo_excludesOnlyThatEmployee() throws Exception {
+        Employee t001 = saveEmployee(companyA.getId(), "T001");
+        Employee t002 = saveEmployee(companyA.getId(), "T002");
+        saveWorkingDays(companyA.getId(), 26);
+        saveOtAuth(companyA.getId(), "T002", SUNDAY, false);
+        saveAttendance(t001, SUNDAY, LocalTime.of(8, 0), LocalTime.of(17, 0));
+        saveAttendance(t002, SUNDAY, LocalTime.of(8, 0), LocalTime.of(17, 0));
+
+        List<PayrollCalculationResponse> rows = calculate(companyA);
+
+        // No saved config: a Sunday defaults to All Staff OT on. (Before OT-03, T001 got 0.)
+        assertThat(row(rows, "T001").otHours()).isEqualByComparingTo("8.00");
+        assertThat(row(rows, "T002").otHours()).isEqualByComparingTo("0.00");
+    }
+
+    @Test
+    void sundaySavedWithAllStaffOtOff_onlyExplicitYesIsPaid() throws Exception {
+        Employee t001 = saveEmployee(companyA.getId(), "T001");
+        Employee t002 = saveEmployee(companyA.getId(), "T002");
+        saveWorkingDays(companyA.getId(), 26);
+        saveDayLevelConfig(companyA.getId(), SUNDAY, DayType.SUNDAY, false);
+        saveOtAuth(companyA.getId(), "T001", SUNDAY, true);
+        saveAttendance(t001, SUNDAY, LocalTime.of(8, 0), LocalTime.of(17, 0));
+        saveAttendance(t002, SUNDAY, LocalTime.of(8, 0), LocalTime.of(17, 0));
+
+        List<PayrollCalculationResponse> rows = calculate(companyA);
+
+        assertThat(row(rows, "T001").otHours()).isEqualByComparingTo("8.00");
+        assertThat(row(rows, "T002").otHours()).isEqualByComparingTo("0.00");
     }
 
     // ── 3. Full month: available working days is NOT reduced by the holiday ─────────

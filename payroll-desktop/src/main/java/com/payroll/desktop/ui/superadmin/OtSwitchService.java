@@ -119,14 +119,19 @@ public class OtSwitchService {
     }
 
     /**
-     * Saves the day-level All-Staff-OT flag and every listed employee's authorization for a
-     * date in one operation — the screen now has a single "Save" button instead of two.
-     * Retroactive changes require a reason, checked once up front so the whole save either
-     * succeeds or fails together (no partial writes).
+     * Saves the day-level All-Staff-OT flag and the per-employee exceptions for a date in one
+     * operation (the screen has a single "Save" button). Retroactive changes require a reason,
+     * checked once up front so the whole save either succeeds or fails together.
      *
      * <p>When {@code isHoliday} is true, dayType is stored as MERCANTILE_HOLIDAY so the
-     * attendance engine treats the day like a Sunday (all worked time is OT, zero day credit).
-     * Otherwise dayType falls back to {@link #deriveDayType(LocalDate)} as before.
+     * attendance engine treats the day as a rest day (all worked time is OT, zero day credit).
+     * Otherwise dayType falls back to {@link #deriveDayType(LocalDate)}.
+     *
+     * <p>OT-03: {@code employeeAuthorizations} carries each employee's effective state as shown
+     * on screen. On Sundays and holidays a row is stored only when an employee differs from the
+     * day's default (All Staff OT on = "Yes", off = "No"); an employee set back to the default
+     * has their row deleted, and the delete is queued for the cloud. On weekdays and Saturdays
+     * ticks are ignored (OT-02 decision 3), so no employee rows are written at all.
      */
     public void saveAll(LocalDate date, boolean isAllStaffOt, boolean isHoliday,
                         List<EmployeeAuth> employeeAuthorizations,
@@ -137,9 +142,54 @@ public class OtSwitchService {
 
         DayType dayType = isHoliday ? DayType.MERCANTILE_HOLIDAY : deriveDayType(date);
         saveDayLevel(date, dayType, isAllStaffOt, username, reason);
-        for (EmployeeAuth auth : employeeAuthorizations) {
-            saveEmployeeAuthorization(date, auth.employeeId(), auth.authorized(),
-                    auth.employeeCode(), username, reason);
+        if (!ticksCount(dayType)) {
+            return;
         }
+        for (EmployeeAuth auth : employeeAuthorizations) {
+            saveEmployeeException(date, auth.employeeId(), auth.employeeCode(), auth.authorized(),
+                    isAllStaffOt, username, reason);
+        }
+    }
+
+    /** Per-employee ticks only count on Sundays and holidays (OT-02 decision 3, OT-03). */
+    public static boolean ticksCount(DayType storedDayType) {
+        return storedDayType == DayType.SUNDAY || storedDayType == DayType.MERCANTILE_HOLIDAY;
+    }
+
+    /**
+     * Stores one employee's effective state as an exception to the day's default: deletes the
+     * row when the employee matches the default, otherwise writes "Yes"/"No". Audited on change.
+     */
+    private void saveEmployeeException(LocalDate date, Long employeeId, String employeeRef,
+                                       boolean effective, boolean dayDefault,
+                                       String username, String reason) {
+        var existing = otAuthRepo.findByEmployeeAndDate(employeeId, date);
+        boolean current = existing.map(OtEmployeeAuthorization::isAuthorized).orElse(dayDefault);
+
+        if (effective == dayDefault) {
+            if (existing.isEmpty()) return;
+            otAuthRepo.deleteAndQueueCloudDeletion(employeeId, date, username);
+            audit("OT_EMPLOYEE_RESET", employeeRef, date, String.valueOf(current),
+                    "default(" + dayDefault + ")", reason, username);
+            return;
+        }
+
+        if (existing.isPresent() && current == effective) return;
+        otAuthRepo.upsert(employeeId, date, effective, username);
+        audit("OT_EMPLOYEE_SET", employeeRef, date, String.valueOf(current),
+                String.valueOf(effective), reason, username);
+    }
+
+    private void audit(String action, String employeeRef, LocalDate date, String oldValue, String newValue,
+                       String reason, String username) {
+        AuditLogEntry audit = new AuditLogEntry();
+        audit.setEntryDatetime(Instant.now());
+        audit.setUsername(username);
+        audit.setAction(action);
+        audit.setTargetRef("employee=" + employeeRef + " date=" + date);
+        audit.setOldValue(oldValue);
+        audit.setNewValue(newValue);
+        audit.setReason(blankToNull(reason));
+        auditLogRepo.save(audit);
     }
 }

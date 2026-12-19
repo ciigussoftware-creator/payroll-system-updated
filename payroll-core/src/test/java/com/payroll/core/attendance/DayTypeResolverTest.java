@@ -48,6 +48,31 @@ class DayTypeResolverTest {
     }
 
     @Test
+    @DisplayName("OT-03: All Staff OT defaults to on for an unconfigured Sunday, off for other days")
+    void allStaffOtOn_defaults() {
+        assertThat(DayTypeResolver.allStaffOtOn(SUNDAY, null)).isTrue();
+        assertThat(DayTypeResolver.allStaffOtOn(TUESDAY, null)).isFalse();
+        assertThat(DayTypeResolver.allStaffOtOn(SATURDAY, null)).isFalse();
+    }
+
+    @Test
+    @DisplayName("OT-03: a saved All Staff OT flag always wins")
+    void allStaffOtOn_savedFlagWins() {
+        assertThat(DayTypeResolver.allStaffOtOn(SUNDAY, false)).isFalse();
+        assertThat(DayTypeResolver.allStaffOtOn(TUESDAY, true)).isTrue();
+    }
+
+    @Test
+    @DisplayName("rest days are Sunday and holiday")
+    void restDays() {
+        assertThat(DayTypeResolver.isRestDay(DayType.SUNDAY)).isTrue();
+        assertThat(DayTypeResolver.isRestDay(DayType.MERCANTILE_HOLIDAY)).isTrue();
+        assertThat(DayTypeResolver.isRestDay(DayType.WEEKDAY)).isFalse();
+        assertThat(DayTypeResolver.isRestDay(DayType.SATURDAY)).isFalse();
+        assertThat(DayTypeResolver.isRestDay(DayType.SPECIAL)).isFalse();
+    }
+
+    @Test
     @DisplayName("saved SUNDAY and SPECIAL are kept as saved")
     void savedSundayAndSpecial_kept() {
         assertThat(DayTypeResolver.resolve(SUNDAY, com.payroll.core.entity.DayType.SUNDAY))

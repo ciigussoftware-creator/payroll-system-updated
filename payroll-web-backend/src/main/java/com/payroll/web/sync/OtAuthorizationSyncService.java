@@ -44,6 +44,15 @@ public class OtAuthorizationSyncService {
 
     private OtAuthorizationSyncResult processOne(Long companyId, OtAuthorizationSyncRequest request) {
         try {
+            if (request.deleted()) {
+                // OT-03: the desktop set this employee back to the day's default. Idempotent: a row
+                // that is already gone still reports DELETED so the desktop clears its pending delete.
+                repository.findByCompanyIdAndEmployeeCodeAndAuthDate(
+                                companyId, request.employeeCode(), request.authDate())
+                        .ifPresent(repository::delete);
+                return OtAuthorizationSyncResult.deleted(request.employeeCode(), request.authDate());
+            }
+
             boolean employeeExists =
                     employeeRepository.findByEmployeeCodeAndCompanyId(request.employeeCode(), companyId).isPresent();
             if (!employeeExists) {

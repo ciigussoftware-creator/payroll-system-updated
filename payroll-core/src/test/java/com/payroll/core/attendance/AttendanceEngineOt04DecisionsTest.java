@@ -158,9 +158,21 @@ class AttendanceEngineOt04DecisionsTest {
         }
 
         @Test
-        @DisplayName("All Staff OT on, rows exist but none for this employee: 0 (unchanged until OT-03)")
-        void allStaffOtOn_noRowForThisEmployee_unchanged() {
-            assertOtDay(classify(DayType.MERCANTILE_HOLIDAY, true, true, null, 7, 40, 17, 40), 0);
+        @DisplayName("OT-03: All Staff OT on, rows exist but none for this employee: all hours are OT")
+        void allStaffOtOn_noRowForThisEmployee_paid() {
+            assertOtDay(classify(DayType.MERCANTILE_HOLIDAY, true, true, null, 7, 40, 17, 40), 540);
+        }
+
+        @Test
+        @DisplayName("OT-03: All Staff OT on, no rows at all: everyone who works gets all hours as OT")
+        void allStaffOtOn_noRows_paid() {
+            assertOtDay(classify(DayType.MERCANTILE_HOLIDAY, true, false, null, 7, 40, 17, 40), 540);
+        }
+
+        @Test
+        @DisplayName("OT-03: All Staff OT on, explicit No: nothing for that employee")
+        void allStaffOtOn_explicitNo_zero() {
+            assertOtDay(classify(DayType.MERCANTILE_HOLIDAY, true, true, Boolean.FALSE, 7, 40, 17, 40), 0);
         }
 
         @Test
@@ -189,25 +201,43 @@ class AttendanceEngineOt04DecisionsTest {
     }
 
     @Nested
-    @DisplayName("Sunday: unchanged, per-employee gate still applies")
+    @DisplayName("Sunday: same rule as a holiday (OT-03, owner decision Q1a)")
     class Sunday {
 
         @Test
-        @DisplayName("no rows: all hours are OT")
-        void noRows_allHoursOt() {
-            assertOtDay(classify(DayType.SUNDAY, false, false, null, 7, 40, 17, 40), 540);
+        @DisplayName("All Staff OT on (also the default for an unconfigured Sunday), no rows: all hours are OT")
+        void allStaffOtOn_noRows_allHoursOt() {
+            assertOtDay(classify(DayType.SUNDAY, true, false, null, 7, 40, 17, 40), 540);
         }
 
         @Test
-        @DisplayName("rows exist, none for this employee: 0")
-        void otherEmployeeTicked_zero() {
+        @DisplayName("All Staff OT on, rows exist but none for this employee: all hours are OT")
+        void allStaffOtOn_otherEmployeeHasNo_paid() {
+            assertOtDay(classify(DayType.SUNDAY, true, true, null, 7, 40, 17, 40), 540);
+        }
+
+        @Test
+        @DisplayName("All Staff OT on, explicit No: 0")
+        void allStaffOtOn_explicitNo_zero() {
+            assertOtDay(classify(DayType.SUNDAY, true, true, Boolean.FALSE, 7, 40, 17, 40), 0);
+        }
+
+        @Test
+        @DisplayName("All Staff OT off, rows exist, none for this employee: 0")
+        void allStaffOtOff_otherEmployeeTicked_zero() {
             assertOtDay(classify(DayType.SUNDAY, false, true, null, 7, 40, 17, 40), 0);
         }
 
         @Test
-        @DisplayName("this employee has Yes: all hours are OT")
-        void yesRow_allHoursOt() {
+        @DisplayName("All Staff OT off, this employee has Yes: all hours are OT")
+        void allStaffOtOff_yesRow_allHoursOt() {
             assertOtDay(classify(DayType.SUNDAY, false, true, Boolean.TRUE, 7, 40, 17, 40), 540);
+        }
+
+        @Test
+        @DisplayName("All Staff OT off, no rows: nobody paid")
+        void allStaffOtOff_noRows_zero() {
+            assertOtDay(classify(DayType.SUNDAY, false, false, null, 7, 40, 17, 40), 0);
         }
     }
 }

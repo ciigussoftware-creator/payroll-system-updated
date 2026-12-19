@@ -643,6 +643,83 @@ class SyncControllerIT {
         assertThat(saved.isAuthorized()).isFalse();
     }
 
+    // --- OT authorization sync: deletes (OT-03) ---
+
+    @Test
+    void otAuthDeleteRemovesCloudRow_otherRowsUntouched() throws Exception {
+        LocalDate date = LocalDate.of(2026, 8, 9);
+        saveEmployee(companyA.getId(), "EMP-002");
+        mockMvc.perform(post("/api/sync/ot-authorizations")
+                        .header("X-API-Key", apiKeyA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(
+                                otAuthRequestFor("EMP-001", date, false),
+                                otAuthRequestFor("EMP-002", date, false)))))
+                .andExpect(status().isOk());
+
+        var delete = new OtAuthorizationSyncRequest("EMP-001", date, false, "superadmin", Instant.now(), true);
+        mockMvc.perform(post("/api/sync/ot-authorizations")
+                        .header("X-API-Key", apiKeyA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(delete))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].employeeCode").value("EMP-001"))
+                .andExpect(jsonPath("$[0].status").value("DELETED"));
+
+        assertThat(otAuthorizationRepository
+                .findByCompanyIdAndEmployeeCodeAndAuthDate(companyA.getId(), "EMP-001", date)).isEmpty();
+        assertThat(otAuthorizationRepository
+                .findByCompanyIdAndEmployeeCodeAndAuthDate(companyA.getId(), "EMP-002", date)).isPresent();
+    }
+
+    @Test
+    void otAuthDeleteOfMissingRowIsIdempotent() throws Exception {
+        var delete = new OtAuthorizationSyncRequest(
+                "EMP-001", LocalDate.of(2026, 8, 10), false, "superadmin", Instant.now(), true);
+
+        mockMvc.perform(post("/api/sync/ot-authorizations")
+                        .header("X-API-Key", apiKeyA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(delete))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("DELETED"));
+    }
+
+    @Test
+    void otAuthDeleteOnlyAffectsCallersCompany() throws Exception {
+        LocalDate date = LocalDate.of(2026, 8, 11);
+        saveEmployee(companyB.getId(), "EMP-001");
+        mockMvc.perform(post("/api/sync/ot-authorizations")
+                        .header("X-API-Key", apiKeyB)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(otAuthRequestFor("EMP-001", date, false)))))
+                .andExpect(status().isOk());
+
+        var delete = new OtAuthorizationSyncRequest("EMP-001", date, false, "superadmin", Instant.now(), true);
+        mockMvc.perform(post("/api/sync/ot-authorizations")
+                        .header("X-API-Key", apiKeyA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(List.of(delete))))
+                .andExpect(status().isOk());
+
+        assertThat(otAuthorizationRepository
+                .findByCompanyIdAndEmployeeCodeAndAuthDate(companyB.getId(), "EMP-001", date)).isPresent();
+    }
+
+    @Test
+    void otAuthPushWithoutDeletedFieldIsTreatedAsUpsert() throws Exception {
+        // Desktops older than OT-03 never send "deleted".
+        String body = "[{\"employeeCode\":\"EMP-001\",\"authDate\":\"2026-08-12\",\"authorized\":true,"
+                + "\"setBy\":\"superadmin\",\"setAt\":\"2026-08-12T00:00:00Z\"}]";
+
+        mockMvc.perform(post("/api/sync/ot-authorizations")
+                        .header("X-API-Key", apiKeyA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("ACCEPTED"));
+    }
+
     @Test
     void twoCompaniesSameEmployeeCodeAndDateStaySegregatedForOtAuth() throws Exception {
         saveEmployee(companyB.getId(), "EMP-001");

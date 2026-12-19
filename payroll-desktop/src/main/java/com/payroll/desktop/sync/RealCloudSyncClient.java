@@ -236,7 +236,8 @@ public class RealCloudSyncClient implements CloudSyncClient {
                         a.authDate(),
                         a.authorized(),
                         a.setBy(),
-                        a.setAt()))
+                        a.setAt(),
+                        a.deleted()))
                 .toList();
 
         try {
@@ -259,19 +260,25 @@ public class RealCloudSyncClient implements CloudSyncClient {
                     MAPPER.readValue(response.body(), MAPPER.getTypeFactory()
                             .constructCollectionType(List.class, CloudOtAuthSyncResultDto.class));
 
-            int accepted = 0, updated = 0, rejected = 0;
+            int accepted = 0, updated = 0, deleted = 0, rejected = 0;
             List<String> reasons = new ArrayList<>();
+            List<OtAuthorizationSyncPushResult.DeletedKey> deletedKeys = new ArrayList<>();
             for (CloudOtAuthSyncResultDto result : results) {
                 switch (result.status()) {
                     case "ACCEPTED" -> accepted++;
                     case "UPDATED" -> updated++;
+                    case "DELETED" -> {
+                        deleted++;
+                        deletedKeys.add(new OtAuthorizationSyncPushResult.DeletedKey(
+                                result.employeeCode(), result.authDate()));
+                    }
                     default -> {
                         rejected++;
                         reasons.add(result.employeeCode() + "/" + result.authDate() + ": " + result.reason());
                     }
                 }
             }
-            return new OtAuthorizationSyncPushResult(accepted, updated, rejected, reasons);
+            return new OtAuthorizationSyncPushResult(accepted, updated, deleted, rejected, reasons, deletedKeys);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();

@@ -108,7 +108,21 @@ public class StubCloudSyncClient implements CloudSyncClient {
         if (failOtAuthPush) {
             throw new SyncException("Stub: forced OT authorization push failure");
         }
-        return new OtAuthorizationSyncPushResult(authorizations.size(), 0, 0, List.of());
+        lastOtAuthorizations = List.copyOf(authorizations);
+        // Mirrors the cloud: every delete is confirmed as DELETED, everything else is ACCEPTED.
+        var deletedKeys = authorizations.stream()
+                .filter(OtAuthorizationRecord::deleted)
+                .map(a -> new OtAuthorizationSyncPushResult.DeletedKey(a.employeeCode(), a.authDate()))
+                .toList();
+        return new OtAuthorizationSyncPushResult(authorizations.size() - deletedKeys.size(), 0,
+                deletedKeys.size(), 0, List.of(), deletedKeys);
+    }
+
+    private List<OtAuthorizationRecord> lastOtAuthorizations = List.of();
+
+    /** The batch passed to the most recent pushOtAuthorizations call. */
+    public List<OtAuthorizationRecord> getLastOtAuthorizations() {
+        return lastOtAuthorizations;
     }
 
     @Override

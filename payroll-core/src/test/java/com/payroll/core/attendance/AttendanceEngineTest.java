@@ -563,8 +563,10 @@ class AttendanceEngineTest {
     @Test
     void sunday_authorized_480minOt() {
         // 08:00-17:00 = 540 min; morning tea 20 + lunch 30 + afternoon tea 10 = 60 deducted → 480; floor = 480
+        // OT-03 (Q1a): Sunday follows the All Staff OT flag; an unconfigured Sunday is passed in as on
+        // (DayTypeResolver.allStaffOtOn), so everyone who works earns OT.
         DayResult r = engine.classifyDay(
-                otDayInput(DayType.SUNDAY, false, false, null,
+                otDayInput(DayType.SUNDAY, true, false, null,
                         List.of(entry(8, 0), exit(17, 0))));
 
         assertThat(r.getDayClassification()).isEqualTo(DayClassification.OT_DAY);

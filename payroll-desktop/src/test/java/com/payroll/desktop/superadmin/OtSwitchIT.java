@@ -239,7 +239,7 @@ class OtSwitchIT {
     // ── saveAll: combined single-button save ────────────────────────────────────────
 
     @Test
-    void saveAll_persistsDayLevelAndEmployeeAuthsInOneOperation_withAudits(@TempDir Path tempDir)
+    void saveAll_persistsDayLevelAndEmployeeExceptionsInOneOperation_withAudits(@TempDir Path tempDir)
             throws IOException {
         try (var db = new DatabaseManager(tempDir)) {
             var repos = repos(db);
@@ -249,22 +249,146 @@ class OtSwitchIT {
                     new OtSwitchService.EmployeeAuth(1L, "EMP-001", true),
                     new OtSwitchService.EmployeeAuth(2L, "EMP-002", false));
 
-            service.saveAll(FUTURE, true, false, employees, "superadmin", null);
+            // Holiday with All Staff OT on: the default is "Yes".
+            service.saveAll(FUTURE, true, true, employees, "superadmin", null);
 
             var config = repos.dayLevelRepo.findByDate(FUTURE);
             assertThat(config).isPresent();
             assertThat(config.get().isAllStaffOt()).isTrue();
-            assertThat(config.get().getDayType()).isEqualTo(OtSwitchService.deriveDayType(FUTURE));
+            assertThat(config.get().getDayType()).isEqualTo(DayType.MERCANTILE_HOLIDAY);
 
-            assertThat(repos.otAuthRepo.findByEmployeeAndDate(1L, FUTURE)).isPresent();
-            assertThat(repos.otAuthRepo.findByEmployeeAndDate(1L, FUTURE).get().isAuthorized()).isTrue();
-            // EMP-002 authorized=false matches the default (no prior row) so no auth row/audit is written for it
-            assertThat(repos.otAuthRepo.findByEmployeeAndDate(2L, FUTURE)).isEmpty();
+            // OT-03: EMP-001 matches the default, so no row; EMP-002 is the only exception.
+            assertThat(repos.otAuthRepo.findByEmployeeAndDate(1L, FUTURE)).isEmpty();
+            assertThat(repos.otAuthRepo.findByEmployeeAndDate(2L, FUTURE).orElseThrow().isAuthorized()).isFalse();
 
             List<AuditLogEntry> audits = repos.auditRepo.findAll();
             assertThat(audits).anyMatch(a -> "OT_DAYLEVEL_SET".equals(a.getAction()));
             assertThat(audits).anyMatch(a -> "OT_EMPLOYEE_SET".equals(a.getAction())
-                    && ("employee=EMP-001 date=" + FUTURE).equals(a.getTargetRef()));
+                    && ("employee=EMP-002 date=" + FUTURE).equals(a.getTargetRef())
+                    && "true".equals(a.getOldValue()) && "false".equals(a.getNewValue()));
+        }
+    }
+
+    // ── OT-03: per-employee rows are exceptions to the day's default ────────────────
+
+    @Test
+    void ot03_holidayAllStaffOtOn_everyoneTicked_writesNoEmployeeRows(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = repos(db);
+            var employees = List.of(
+                    new OtSwitchService.EmployeeAuth(1L, "T001", true),
+                    new OtSwitchService.EmployeeAuth(2L, "T002", true),
+                    new OtSwitchService.EmployeeAuth(3L, "T003", true));
+
+            repos.service().saveAll(FUTURE, true, true, employees, "superadmin", null);
+
+            assertThat(repos.otAuthRepo.findByDate(FUTURE)).isEmpty();
+            assertThat(repos.dayLevelRepo.findByDate(FUTURE)).isPresent();
+        }
+    }
+
+    @Test
+    void ot03_ticketExample_holidayOn_untickT002_writesOneNoRowOnly(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = repos(db);
+            var employees = List.of(
+                    new OtSwitchService.EmployeeAuth(1L, "T001", true),
+                    new OtSwitchService.EmployeeAuth(2L, "T002", false),
+                    new OtSwitchService.EmployeeAuth(3L, "T003", true));
+
+            repos.service().saveAll(FUTURE, true, true, employees, "superadmin", null);
+
+            var rows = repos.otAuthRepo.findByDate(FUTURE);
+            assertThat(rows).hasSize(1);
+            assertThat(rows.get(0).getEmployeeId()).isEqualTo(2L);
+            assertThat(rows.get(0).isAuthorized()).isFalse();
+        }
+    }
+
+    @Test
+    void ot03_holidayAllStaffOtOff_tickT001_writesOneYesRowOnly(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = repos(db);
+            var employees = List.of(
+                    new OtSwitchService.EmployeeAuth(1L, "T001", true),
+                    new OtSwitchService.EmployeeAuth(2L, "T002", false));
+
+            repos.service().saveAll(FUTURE, false, true, employees, "superadmin", null);
+
+            var rows = repos.otAuthRepo.findByDate(FUTURE);
+            assertThat(rows).hasSize(1);
+            assertThat(rows.get(0).getEmployeeId()).isEqualTo(1L);
+            assertThat(rows.get(0).isAuthorized()).isTrue();
+        }
+    }
+
+    @Test
+    void ot03_sundayAllStaffOtOn_untickOne_writesOneNoRow(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = repos(db);
+            LocalDate sunday = nextSunday();
+            var employees = List.of(
+                    new OtSwitchService.EmployeeAuth(1L, "T001", true),
+                    new OtSwitchService.EmployeeAuth(2L, "T002", false));
+
+            repos.service().saveAll(sunday, true, false, employees, "superadmin", null);
+
+            var rows = repos.otAuthRepo.findByDate(sunday);
+            assertThat(rows).extracting(r -> r.getEmployeeId()).containsExactly(2L);
+        }
+    }
+
+    @Test
+    void ot03_resetToDefault_deletesRow_andQueuesCloudDeletion(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = repos(db);
+            var service = repos.service();
+            service.saveAll(FUTURE, true, true,
+                    List.of(new OtSwitchService.EmployeeAuth(2L, "T002", false)), "superadmin", null);
+            assertThat(repos.otAuthRepo.findByEmployeeAndDate(2L, FUTURE)).isPresent();
+
+            // Admin ticks T002 again: back to the default, so "no override" is reachable again.
+            service.saveAll(FUTURE, true, true,
+                    List.of(new OtSwitchService.EmployeeAuth(2L, "T002", true)), "superadmin", null);
+
+            assertThat(repos.otAuthRepo.findByEmployeeAndDate(2L, FUTURE)).isEmpty();
+            assertThat(repos.otAuthRepo.findPendingDeletions())
+                    .extracting(d -> d.getEmployeeId(), d -> d.getDate())
+                    .containsExactly(org.assertj.core.groups.Tuple.tuple(2L, FUTURE));
+            assertThat(repos.auditRepo.findAll()).anyMatch(a -> "OT_EMPLOYEE_RESET".equals(a.getAction()));
+        }
+    }
+
+    @Test
+    void ot03_rewritingRowBeforeSync_cancelsPendingDeletion(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = repos(db);
+            var service = repos.service();
+            var no = List.of(new OtSwitchService.EmployeeAuth(2L, "T002", false));
+            var yes = List.of(new OtSwitchService.EmployeeAuth(2L, "T002", true));
+
+            service.saveAll(FUTURE, true, true, no, "superadmin", null);
+            service.saveAll(FUTURE, true, true, yes, "superadmin", null);   // reset → pending delete
+            service.saveAll(FUTURE, true, true, no, "superadmin", null);    // No again → cancels it
+
+            assertThat(repos.otAuthRepo.findPendingDeletions()).isEmpty();
+            assertThat(repos.otAuthRepo.findByEmployeeAndDate(2L, FUTURE).orElseThrow().isAuthorized()).isFalse();
+        }
+    }
+
+    @Test
+    void ot03_workingDay_writesNoEmployeeRows(@TempDir Path tempDir) throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = repos(db);
+            LocalDate weekday = nextWeekday();   // a weekday or Saturday: ticks never count (D3)
+            var employees = List.of(
+                    new OtSwitchService.EmployeeAuth(1L, "T001", true),
+                    new OtSwitchService.EmployeeAuth(2L, "T002", false));
+
+            repos.service().saveAll(weekday, true, false, employees, "superadmin", null);
+
+            assertThat(repos.otAuthRepo.findByDate(weekday)).isEmpty();
+            assertThat(repos.dayLevelRepo.findByDate(weekday)).isPresent();
         }
     }
 
@@ -288,10 +412,11 @@ class OtSwitchIT {
     void saveAll_retroactiveWithReason_savedAndReasonInAudits(@TempDir Path tempDir) throws IOException {
         try (var db = new DatabaseManager(tempDir)) {
             var repos = repos(db);
-            var employees = List.of(new OtSwitchService.EmployeeAuth(1L, "EMP-001", true));
+            // Holiday with All Staff OT on, EMP-001 unticked: one day-level and one employee change.
+            var employees = List.of(new OtSwitchService.EmployeeAuth(1L, "EMP-001", false));
             String reason = "Backdated correction approved";
 
-            repos.service().saveAll(PAST, true, false, employees, "superadmin", reason);
+            repos.service().saveAll(PAST, true, true, employees, "superadmin", reason);
 
             assertThat(repos.dayLevelRepo.findByDate(PAST)).isPresent();
             List<AuditLogEntry> audits = repos.auditRepo.findAll();

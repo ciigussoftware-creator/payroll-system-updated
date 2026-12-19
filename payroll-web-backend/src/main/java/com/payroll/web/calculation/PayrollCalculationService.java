@@ -191,7 +191,7 @@ public class PayrollCalculationService {
                 .collect(Collectors.toList());
 
         com.payroll.core.attendance.DayType dayType = resolveDayType(date, dayConfig);
-        boolean dayOtOn = dayConfig != null && dayConfig.isAllStaffOt();
+        boolean dayOtOn = DayTypeResolver.allStaffOtOn(date, dayConfig != null ? dayConfig.isAllStaffOt() : null);
 
         boolean anyPerEmployeeSwitchSetToday = !authsForDate.isEmpty();
         Boolean perEmployeeOtAuthorized = authsForDate.stream()

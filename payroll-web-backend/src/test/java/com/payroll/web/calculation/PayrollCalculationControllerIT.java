@@ -254,7 +254,8 @@ class PayrollCalculationControllerIT {
         saveWorkingDays(companyA.getId(), "2026-05", 22);
         // Force an OT_DAY classification regardless of the real calendar weekday, so the
         // entire 08:00-17:00 shift is OT and must have the tea/lunch breaks deducted from it.
-        saveDayLevelConfig(companyA.getId(), LocalDate.of(2026, 5, 6), DayType.SUNDAY, false);
+        // All Staff OT on: since OT-03 a Sunday saved with it off pays only explicit "Yes" rows.
+        saveDayLevelConfig(companyA.getId(), LocalDate.of(2026, 5, 6), DayType.SUNDAY, true);
         saveAttendance(emp, LocalDate.of(2026, 5, 6), LocalTime.of(8, 0), LocalTime.of(17, 0));
 
         // 540 raw minutes - (20 morning tea + 30 lunch + 10 afternoon tea) = 480 -> 8.00h OT.

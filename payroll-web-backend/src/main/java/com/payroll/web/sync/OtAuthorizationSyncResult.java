@@ -16,6 +16,10 @@ public record OtAuthorizationSyncResult(
         return new OtAuthorizationSyncResult(employeeCode, authDate, SyncStatus.UPDATED, null);
     }
 
+    static OtAuthorizationSyncResult deleted(String employeeCode, LocalDate authDate) {
+        return new OtAuthorizationSyncResult(employeeCode, authDate, SyncStatus.DELETED, null);
+    }
+
     static OtAuthorizationSyncResult rejected(String employeeCode, LocalDate authDate, String reason) {
         return new OtAuthorizationSyncResult(employeeCode, authDate, SyncStatus.REJECTED, reason);
     }

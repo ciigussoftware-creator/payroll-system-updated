@@ -9,5 +9,6 @@ record CloudOtAuthDto(
         LocalDate authDate,
         boolean authorized,
         String setBy,
-        Instant setAt
+        Instant setAt,
+        boolean deleted
 ) {}

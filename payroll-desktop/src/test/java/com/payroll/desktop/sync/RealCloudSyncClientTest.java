@@ -14,6 +14,8 @@ import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -182,6 +184,40 @@ class RealCloudSyncClientTest {
 
         assertThat(result.rejected()).isEqualTo(1);
         assertThat(result.rejectedReasons()).containsExactly("E1: duplicate rfidCardId");
+    }
+
+    // ── OT-03: OT authorization deletes ────────────────────────────────────────
+
+    @Test
+    void otAuthPushSendsDeletedFlagAndMapsDeletedResponse() throws Exception {
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/api/sync/ot-authorizations", exchange -> {
+            requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] bytes = ("[{\"employeeCode\":\"T001\",\"authDate\":\"2026-12-08\",\"status\":\"ACCEPTED\",\"reason\":null},"
+                    + "{\"employeeCode\":\"T002\",\"authDate\":\"2026-12-08\",\"status\":\"DELETED\",\"reason\":null}]")
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        server.start();
+        RealCloudSyncClient client = new RealCloudSyncClient(
+                "http://localhost:" + server.getAddress().getPort(), "key");
+        LocalDate holiday = LocalDate.of(2026, 12, 8);
+
+        OtAuthorizationSyncPushResult result = client.pushOtAuthorizations(List.of(
+                new OtAuthorizationRecord("T001", holiday, false, "admin", Instant.parse("2026-12-01T00:00:00Z")),
+                OtAuthorizationRecord.deletion("T002", holiday, "admin", Instant.parse("2026-12-01T00:00:00Z"))));
+
+        assertThat(requestBody.get()).contains("\"deleted\":true").contains("\"deleted\":false");
+        assertThat(result.accepted()).isEqualTo(1);
+        assertThat(result.deleted()).isEqualTo(1);
+        assertThat(result.rejected()).isZero();
+        assertThat(result.deletedKeys())
+                .containsExactly(new OtAuthorizationSyncPushResult.DeletedKey("T002", holiday));
     }
 
     @Test

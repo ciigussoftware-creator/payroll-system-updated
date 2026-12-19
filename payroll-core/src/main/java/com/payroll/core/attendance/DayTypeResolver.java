@@ -31,6 +31,25 @@ public final class DayTypeResolver {
         };
     }
 
+    /**
+     * The All Staff OT flag the engine should use for a date. A saved config's flag wins. With no
+     * saved config, a Sunday defaults to on (everyone who works earns OT, as it always has) and any
+     * other day to off. Matches the web OT screen's derived default.
+     *
+     * @param storedAllStaffOt the saved config's flag, or null when the date has no config
+     */
+    public static boolean allStaffOtOn(LocalDate date, Boolean storedAllStaffOt) {
+        if (storedAllStaffOt != null) {
+            return storedAllStaffOt;
+        }
+        return date.getDayOfWeek() == DayOfWeek.SUNDAY;
+    }
+
+    /** True for days where per-employee ticks decide OT: Sunday and holiday. */
+    public static boolean isRestDay(DayType dayType) {
+        return dayType == DayType.SUNDAY || dayType == DayType.MERCANTILE_HOLIDAY;
+    }
+
     private static DayType fromCalendar(LocalDate date) {
         return switch (date.getDayOfWeek()) {
             case SUNDAY   -> DayType.SUNDAY;

@@ -150,7 +150,7 @@ public class StatutoryCalculationService {
                 .collect(Collectors.toList());
 
         com.payroll.core.attendance.DayType dayType = resolveDayType(date, dayConfig);
-        boolean dayOtOn = dayConfig != null && dayConfig.isAllStaffOt();
+        boolean dayOtOn = DayTypeResolver.allStaffOtOn(date, dayConfig != null ? dayConfig.isAllStaffOt() : null);
 
         return new DayInput(
                 emp.getCategory(),

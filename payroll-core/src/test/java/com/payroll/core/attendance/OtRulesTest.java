@@ -14,36 +14,38 @@ class OtRulesTest {
 
     // -------------------------------------------------------------------------
     // isOtAuthorized — per-employee gate
-    // The gate applies on Sundays and holidays. OT-02 decision 3 moved these cases off WEEKDAY:
-    // on working days ticks are ignored (see the working-day tests below).
+    // Ticks count on Sundays and holidays only. A row is an exception to the day's default:
+    // All Staff OT on = everyone except an explicit No (OT-03); off = only an explicit Yes (D12).
+    // On working days ticks are ignored (OT-02 decision 3, see the working-day tests below).
     // -------------------------------------------------------------------------
 
     @Test
-    @DisplayName("gate (Sunday): switches set today, this employee TRUE → authorized")
-    void gate_switchesSetToday_employeeTrue_authorized() {
-        DayInput input = input(DayType.SUNDAY, true, Boolean.TRUE);
-        assertThat(OtRules.isOtAuthorized(input)).isTrue();
+    @DisplayName("OT-03: Sunday/holiday, All Staff OT on: explicit Yes or no row → authorized")
+    void restDay_allStaffOtOn_yesOrNoRow_authorized() {
+        for (DayType restDay : List.of(DayType.SUNDAY, DayType.MERCANTILE_HOLIDAY)) {
+            assertThat(OtRules.isOtAuthorized(input(restDay, true, true, Boolean.TRUE))).isTrue();
+            assertThat(OtRules.isOtAuthorized(input(restDay, true, true, null))).isTrue();
+            assertThat(OtRules.isOtAuthorized(input(restDay, true, false, null))).isTrue();
+        }
     }
 
     @Test
-    @DisplayName("gate (Sunday): switches set today, this employee FALSE → NOT authorized")
-    void gate_switchesSetToday_employeeFalse_notAuthorized() {
-        DayInput input = input(DayType.SUNDAY, true, Boolean.FALSE);
-        assertThat(OtRules.isOtAuthorized(input)).isFalse();
+    @DisplayName("OT-03: Sunday/holiday, All Staff OT on: explicit No → NOT authorized")
+    void restDay_allStaffOtOn_explicitNo_notAuthorized() {
+        for (DayType restDay : List.of(DayType.SUNDAY, DayType.MERCANTILE_HOLIDAY)) {
+            assertThat(OtRules.isOtAuthorized(input(restDay, true, true, Boolean.FALSE))).isFalse();
+        }
     }
 
     @Test
-    @DisplayName("gate (holiday): switches set today, this employee null → NOT authorized")
-    void gate_switchesSetToday_employeeNull_notAuthorized() {
-        DayInput input = input(DayType.MERCANTILE_HOLIDAY, true, null);
-        assertThat(OtRules.isOtAuthorized(input)).isFalse();
-    }
-
-    @Test
-    @DisplayName("gate (Sunday): no switches set today → authorized regardless of per-employee flag")
-    void gate_noSwitchesSetToday_alwaysAuthorized() {
-        DayInput input = input(DayType.SUNDAY, false, null);
-        assertThat(OtRules.isOtAuthorized(input)).isTrue();
+    @DisplayName("D12: Sunday/holiday, All Staff OT off: only explicit Yes → authorized")
+    void restDay_allStaffOtOff_onlyExplicitYes() {
+        for (DayType restDay : List.of(DayType.SUNDAY, DayType.MERCANTILE_HOLIDAY)) {
+            assertThat(OtRules.isOtAuthorized(input(restDay, false, true, Boolean.TRUE))).isTrue();
+            assertThat(OtRules.isOtAuthorized(input(restDay, false, true, Boolean.FALSE))).isFalse();
+            assertThat(OtRules.isOtAuthorized(input(restDay, false, true, null))).isFalse();
+            assertThat(OtRules.isOtAuthorized(input(restDay, false, false, null))).isFalse();
+        }
     }
 
     @Test
@@ -145,12 +147,17 @@ class OtRulesTest {
 
     private static DayInput input(DayType dayType,
                                   boolean anyPerEmployeeSwitchSetToday, Boolean perEmployeeOtAuthorized) {
+        return input(dayType, true, anyPerEmployeeSwitchSetToday, perEmployeeOtAuthorized);
+    }
+
+    private static DayInput input(DayType dayType, boolean allStaffOtOn,
+                                  boolean anyPerEmployeeSwitchSetToday, Boolean perEmployeeOtAuthorized) {
         return new DayInput(
                 EmployeeCategory.STANDARD,
                 LocalDate.of(2026, 6, 18),
                 dayType,
                 List.of(),
-                true,
+                allStaffOtOn,
                 perEmployeeOtAuthorized,
                 anyPerEmployeeSwitchSetToday,
                 List.of()

@@ -13,6 +13,7 @@ import com.payroll.desktop.repository.WorkingDaysConfigRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,9 +89,13 @@ public class SyncService {
         }
 
         List<OtEmployeeAuthorization> otAuths = otAuthRepo.findAll();
+        List<PendingOtAuthorizationDeletion> pendingDeletions = otAuthRepo.findPendingDeletions();
         OtAuthorizationSyncPushResult otAuthResult;
         try {
-            otAuthResult = client.pushOtAuthorizations(toOtAuthorizationRecords(otAuths, employees));
+            List<OtAuthorizationRecord> batch = new ArrayList<>(toOtAuthorizationRecords(otAuths, employees));
+            batch.addAll(toDeletionRecords(pendingDeletions, employees));
+            otAuthResult = client.pushOtAuthorizations(batch);
+            clearConfirmedDeletions(otAuthResult, employees);
         } catch (SyncException e) {
             LOG.warn("Rejecting OT authorization sync batch ({} authorizations): {}", otAuths.size(), e.getMessage());
             return new SyncRunResult(employeeResult.synced(), employeeResult.rejected(),
@@ -122,12 +127,41 @@ public class SyncService {
                 attempted, synced, failed, false, false, false);
     }
 
-    private List<OtAuthorizationRecord> toOtAuthorizationRecords(List<OtEmployeeAuthorization> auths,
-                                                                   List<Employee> employees) {
+    /** OT-03: rows deleted locally are sent as deletes, since the cloud otherwise only upserts. */
+    private List<OtAuthorizationRecord> toDeletionRecords(List<PendingOtAuthorizationDeletion> deletions,
+                                                           List<Employee> employees) {
+        Map<Long, String> codeById = codeById(employees);
+        return deletions.stream()
+                .filter(d -> codeById.containsKey(d.getEmployeeId()))
+                .map(d -> OtAuthorizationRecord.deletion(
+                        codeById.get(d.getEmployeeId()), d.getDate(), d.getDeletedBy(), d.getDeletedAt()))
+                .toList();
+    }
+
+    private void clearConfirmedDeletions(OtAuthorizationSyncPushResult result, List<Employee> employees) {
+        Map<String, Long> idByCode = new HashMap<>();
+        for (Employee employee : employees) {
+            idByCode.put(employee.getEmployeeCode(), employee.getId());
+        }
+        for (OtAuthorizationSyncPushResult.DeletedKey key : result.deletedKeys()) {
+            Long employeeId = idByCode.get(key.employeeCode());
+            if (employeeId != null) {
+                otAuthRepo.clearPendingDeletion(employeeId, key.authDate());
+            }
+        }
+    }
+
+    private static Map<Long, String> codeById(List<Employee> employees) {
         Map<Long, String> codeById = new HashMap<>();
         for (Employee employee : employees) {
             codeById.put(employee.getId(), employee.getEmployeeCode());
         }
+        return codeById;
+    }
+
+    private List<OtAuthorizationRecord> toOtAuthorizationRecords(List<OtEmployeeAuthorization> auths,
+                                                                   List<Employee> employees) {
+        Map<Long, String> codeById = codeById(employees);
 
         return auths.stream()
                 .filter(a -> codeById.containsKey(a.getEmployeeId()))

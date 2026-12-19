@@ -1,5 +1,6 @@
 package com.payroll.desktop.ui.superadmin;
 
+import com.payroll.core.attendance.DayTypeResolver;
 import com.payroll.core.entity.DayType;
 import com.payroll.desktop.repository.EmployeeRepository;
 import com.payroll.desktop.ui.auth.UserSession;
@@ -13,6 +14,7 @@ import javafx.scene.control.*;
 import javafx.scene.control.cell.CheckBoxTableCell;
 import javafx.scene.layout.*;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
@@ -33,6 +35,8 @@ public class OtSwitchScreen extends BorderPane {
 
     private final ObservableList<EmployeeAuthRow> employeeRows = FXCollections.observableArrayList();
     private Map<Long, Boolean> originalAuthorized = new HashMap<>();
+    private final Label workingDayNote = new Label();
+    private TableView<EmployeeAuthRow> employeeTable;
 
     public OtSwitchScreen(UserSession session,
                           EmployeeRepository employeeRepository,
@@ -73,21 +77,20 @@ public class OtSwitchScreen extends BorderPane {
         Label sectionTitle = new Label("Day-Level OT Configuration");
         sectionTitle.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
 
-        // Ticking this auto-authorizes every employee below; individual boxes stay editable
-        // afterward, and unticking this does NOT force-untick anyone.
+        // OT-03: All Staff OT is the default for every employee below. Changing it sets everyone
+        // back to the new default; ticks saved afterwards are stored as exceptions only.
         allStaffOtCheck.setOnAction(e -> {
-            if (allStaffOtCheck.isSelected()) {
-                tickAllEmployeesAuthorized();
-            }
+            resetEmployeesToDefault();
+            refreshEmployeeTableState();
         });
 
-        // A holiday is an all-staff OT day, so ticking this also ticks All Staff OT (and
-        // authorizes everyone) — same "tick propagates, untick doesn't force anyone off" rule.
+        // A holiday is an all-staff OT day, so ticking this also ticks All Staff OT.
         holidayCheck.setOnAction(e -> {
             if (holidayCheck.isSelected()) {
                 allStaffOtCheck.setSelected(true);
-                tickAllEmployeesAuthorized();
             }
+            resetEmployeesToDefault();
+            refreshEmployeeTableState();
         });
 
         GridPane grid = new GridPane();
@@ -133,8 +136,12 @@ public class OtSwitchScreen extends BorderPane {
         authCol.setPrefWidth(120);
 
         table.getColumns().addAll(codeCol, nameCol, authCol);
+        employeeTable = table;
 
-        VBox box = new VBox(10, sectionTitle, table);
+        workingDayNote.setWrapText(true);
+        workingDayNote.setStyle("-fx-text-fill: #555555;");
+
+        VBox box = new VBox(10, sectionTitle, workingDayNote, table);
         box.setStyle("-fx-border-color: #cccccc; -fx-border-radius: 4; -fx-padding: 12;");
         VBox.setVgrow(table, Priority.ALWAYS);
         return box;
@@ -160,10 +167,13 @@ public class OtSwitchScreen extends BorderPane {
 
         loadDayLevelConfig(date);
         loadEmployeeAuthorizations(date);
+        refreshEmployeeTableState();
     }
 
     private void loadDayLevelConfig(LocalDate date) {
-        allStaffOtCheck.setSelected(false);
+        // With no saved config a Sunday defaults to All Staff OT on, matching the calculation
+        // (DayTypeResolver.allStaffOtOn) and the web OT screen.
+        allStaffOtCheck.setSelected(DayTypeResolver.allStaffOtOn(date, null));
         holidayCheck.setSelected(false);
         otSwitchService.loadDayConfig(date).ifPresent(config -> {
             allStaffOtCheck.setSelected(config.isAllStaffOt());
@@ -171,10 +181,24 @@ public class OtSwitchScreen extends BorderPane {
         });
     }
 
-    private void tickAllEmployeesAuthorized() {
+    private void resetEmployeesToDefault() {
+        boolean dayDefault = allStaffOtCheck.isSelected();
         for (EmployeeAuthRow row : employeeRows) {
-            row.authorizedProperty().set(true);
+            row.authorizedProperty().set(dayDefault);
         }
+    }
+
+    /** Ticks only count on Sundays and holidays; on other days the table is read-only. */
+    private void refreshEmployeeTableState() {
+        LocalDate date = datePicker.getValue();
+        boolean ticksCount = date != null && (holidayCheck.isSelected() || date.getDayOfWeek() == DayOfWeek.SUNDAY);
+        if (employeeTable != null) {
+            employeeTable.setDisable(!ticksCount);
+        }
+        workingDayNote.setText(ticksCount
+                ? "Ticked = earns OT. Employees left on the default (All Staff OT) are not stored individually."
+                : "On weekdays and Saturdays everyone earns OT after working hours. "
+                  + "Ticks only apply to holidays and Sundays.");
     }
 
     private void loadEmployeeAuthorizations(LocalDate date) {
@@ -186,8 +210,10 @@ public class OtSwitchScreen extends BorderPane {
             authMap.put(auth.getEmployeeId(), auth.isAuthorized());
         }
 
+        // OT-03: an employee with no row follows the day's default (All Staff OT).
+        boolean dayDefault = allStaffOtCheck.isSelected();
         for (var emp : employeeRepository.findAllActive()) {
-            boolean auth = authMap.getOrDefault(emp.getId(), false);
+            boolean auth = authMap.getOrDefault(emp.getId(), dayDefault);
             originalAuthorized.put(emp.getId(), auth);
             employeeRows.add(new EmployeeAuthRow(emp.getId(), emp.getEmployeeCode(), emp.getName(), auth));
         }
