@@ -10,6 +10,7 @@ import com.payroll.web.sync.DayLevelOtSyncRequest;
 import com.payroll.web.sync.DayLevelOtSyncService;
 import com.payroll.web.sync.OtAuthorizationSyncRequest;
 import com.payroll.web.sync.OtAuthorizationSyncService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,19 +42,22 @@ public class OtConfigService {
     private final DayLevelOtSyncService dayLevelOtSyncService;
     private final OtAuthorizationSyncService otAuthorizationSyncService;
     private final Clock clock;
+    private final ZoneId factoryZone;
 
     public OtConfigService(CloudDayLevelOTConfigRepository dayLevelRepository,
                             CloudOtEmployeeAuthorizationRepository employeeAuthRepository,
                             AuditLogEntryRepository auditLogEntryRepository,
                             DayLevelOtSyncService dayLevelOtSyncService,
                             OtAuthorizationSyncService otAuthorizationSyncService,
-                            Clock clock) {
+                            Clock clock,
+                            @Value("${payroll.time-zone:Asia/Colombo}") String factoryZone) {
         this.dayLevelRepository = dayLevelRepository;
         this.employeeAuthRepository = employeeAuthRepository;
         this.auditLogEntryRepository = auditLogEntryRepository;
         this.dayLevelOtSyncService = dayLevelOtSyncService;
         this.otAuthorizationSyncService = otAuthorizationSyncService;
         this.clock = clock;
+        this.factoryZone = ZoneId.of(factoryZone);
     }
 
     public DayLevelOtStateResponse getDayLevelState(Long companyId, LocalDate date) {
@@ -105,7 +110,8 @@ public class OtConfigService {
 
         Optional<CloudOtEmployeeAuthorization> existing =
                 employeeAuthRepository.findByCompanyIdAndEmployeeCodeAndAuthDate(companyId, employeeCode, date);
-        boolean oldAuthorized = existing.map(CloudOtEmployeeAuthorization::isAuthorized).orElse(false);
+        // OT-06: no row means the day's default (OT-03), not "No", so the audit says "unset".
+        String oldValue = existing.map(a -> String.valueOf(a.isAuthorized())).orElse("unset");
 
         OtAuthorizationSyncService.UpsertOutcome outcome = otAuthorizationSyncService.upsert(companyId,
                 new OtAuthorizationSyncRequest(employeeCode, date, request.authorized(), username, clock.instant()));
@@ -116,7 +122,7 @@ public class OtConfigService {
         audit.setUsername(username);
         audit.setAction("OT_EMPLOYEE_SET");
         audit.setTargetRef("employee=" + employeeCode + ",companyId=" + companyId + ",date=" + date);
-        audit.setOldValue(String.valueOf(oldAuthorized));
+        audit.setOldValue(oldValue);
         audit.setNewValue(String.valueOf(request.authorized()));
         audit.setReason(blankToNull(request.reason()));
         auditLogEntryRepository.save(audit);
@@ -125,9 +131,18 @@ public class OtConfigService {
     }
 
     private void validateReason(LocalDate date, String reason) {
-        if (date.isBefore(LocalDate.now(clock)) && (reason == null || reason.isBlank())) {
+        if (isRetroactive(date, clock, factoryZone) && (reason == null || reason.isBlank())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Retroactive changes require a reason");
         }
+    }
+
+    /**
+     * OT-06: "past" is judged by the factory's calendar, not the server's. The server clock is UTC,
+     * so between 00:00 and 05:30 in Sri Lanka yesterday would otherwise still count as today and be
+     * changeable without a reason.
+     */
+    static boolean isRetroactive(LocalDate date, Clock clock, ZoneId factoryZone) {
+        return date.isBefore(LocalDate.ofInstant(clock.instant(), factoryZone));
     }
 
     private static String blankToNull(String s) {

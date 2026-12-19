@@ -47,3 +47,8 @@ bootstrap:
     code: ${COMPANY_CODE:}
     name: ${COMPANY_NAME:}
   dev-companies: ${BOOTSTRAP_DEV_COMPANIES:false}
+
+payroll:
+  # The factory's calendar. Decides which OT switch dates count as past and need a reason
+  # (OT-06); the server clock itself runs on UTC.
+  time-zone: ${PAYROLL_TIME_ZONE:Asia/Colombo}

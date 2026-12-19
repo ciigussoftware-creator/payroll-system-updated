@@ -284,7 +284,8 @@ class OtConfigControllerIT {
         var audits = auditLogEntryRepository.findAll();
         assertThat(audits).hasSize(1);
         assertThat(audits.get(0).getAction()).isEqualTo("OT_EMPLOYEE_SET");
-        assertThat(audits.get(0).getOldValue()).isEqualTo("false");
+        // OT-06: there was no row, which means the day's default (OT-03), not "No".
+        assertThat(audits.get(0).getOldValue()).isEqualTo("unset");
         assertThat(audits.get(0).getNewValue()).isEqualTo("true");
     }
 

@@ -8,10 +8,13 @@ import com.payroll.core.entity.EmployeeCategory;
 import com.payroll.core.entity.ScanType;
 import com.payroll.desktop.db.DatabaseManager;
 import com.payroll.desktop.repository.AttendanceRecordRepository;
+import com.payroll.desktop.repository.AuditLogRepository;
 import com.payroll.desktop.repository.DayLevelOTConfigRepository;
 import com.payroll.desktop.repository.EmployeeRepository;
+import com.payroll.desktop.repository.OtEmployeeAuthorizationRepository;
 import com.payroll.desktop.repository.StatutoryOverrideRepository;
 import com.payroll.desktop.repository.WorkingDaysConfigRepository;
+import com.payroll.desktop.ui.superadmin.OtSwitchService;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
@@ -22,10 +25,12 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -335,6 +340,59 @@ class StatutoryCalculationServiceIT {
                 LocalDate.of(2026, 4, 16), LocalDate.of(2026, 4, 17),
                 LocalDate.of(2026, 4, 20), LocalDate.of(2026, 4, 21), LocalDate.of(2026, 4, 22),
                 LocalDate.of(2026, 4, 23), LocalDate.of(2026, 4, 24));
+    }
+
+    // ── OT-06: a retroactive flip changes the next calculation and is audited ──
+
+    @Test
+    void retroactiveHolidayFlip_previousMonth_changesNextCalculationAndIsAudited(@TempDir Path tempDir)
+            throws IOException {
+        try (var db = new DatabaseManager(tempDir)) {
+            var repos = new Repos(db);
+            var auditRepo = new AuditLogRepository(db.getSessionFactory());
+            var otSwitch = new OtSwitchService(repos.dayLevelOT,
+                    new OtEmployeeAuthorizationRepository(db.getSessionFactory()), auditRepo);
+
+            YearMonth previousMonth = YearMonth.now().minusMonths(1);
+            LocalDate day = previousMonth.atDay(1);
+            while (day.getDayOfWeek() == DayOfWeek.SATURDAY || day.getDayOfWeek() == DayOfWeek.SUNDAY) {
+                day = day.plusDays(1);
+            }
+            String period = previousMonth.toString();
+            Employee emp = repos.saveEmployee("EMP-RETRO", "Retro Worker");
+            repos.workingDays.upsert(period, 20, "admin");
+            repos.saveAttendance(emp, day, LocalTime.of(8, 0), LocalTime.of(17, 0));
+
+            // The day was declared a holiday (All Staff OT off, nobody ticked): no day credit.
+            otSwitch.saveAll(day, false, true, List.of(), "super1", "Poya day");
+            assertThat(repos.service().computeForMonth(period).get(0).computedDaysWorked())
+                    .isEqualByComparingTo("0");
+
+            // A flip back without a reason is rejected and changes nothing.
+            final LocalDate flipped = day;
+            assertThatThrownBy(() -> otSwitch.saveAll(flipped, false, false, List.of(), "super1", " "))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("reason");
+            assertThat(repos.service().computeForMonth(period).get(0).computedDaysWorked())
+                    .isEqualByComparingTo("0");
+
+            // With a reason, the next calculation pays the day again: nothing is cached.
+            otSwitch.saveAll(day, false, false, List.of(), "super2", "Holiday entered by mistake");
+            assertThat(repos.service().computeForMonth(period).get(0).computedDaysWorked())
+                    .isEqualByComparingTo("1");
+
+            assertThat(auditRepo.findAll())
+                    .filteredOn(e -> "OT_DAYLEVEL_SET".equals(e.getAction())
+                            && "super2".equals(e.getUsername()))
+                    .singleElement()
+                    .satisfies(e -> {
+                        assertThat(e.getEntryDatetime()).isNotNull();
+                        assertThat(e.getTargetRef()).isEqualTo("date=" + flipped);
+                        assertThat(e.getOldValue()).isEqualTo("MERCANTILE_HOLIDAY/false");
+                        assertThat(e.getNewValue()).isEqualTo("WEEKDAY/false");
+                        assertThat(e.getReason()).isEqualTo("Holiday entered by mistake");
+                    });
+        }
     }
 
     private static class Repos {
